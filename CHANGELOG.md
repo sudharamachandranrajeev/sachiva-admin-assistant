@@ -18,6 +18,12 @@
 - One quiet suggestion at most: a skill or KSF dimension with nothing logged in 90 days (once the log is 90 days old). Tap to filter the log and focus Log done; Dismiss hides it for 30 days.
 - Optional Friday reminder to log what you finished, off by default, with a time setting (16:00). Desktop and Android. It mentions waiting Add to log? suggestions, and opening Sachiva soon after goes to the Work log. No email.
 - Database migration 10 adds saved milestones and snoozed suggestions. Milestones already reached by older entries are saved, crediting those entries, at your next log change.
+- Work that did not happen ("Couldn't book…") no longer counts as evidence for gaps or anything built on them. The log still lists it, marked **Not counted**.
+- Work log **Talk about this** tab: for each of the 12 skills and each KSF dimension with evidence, your strongest entries first (outcome, then number, then reach, then newest), totals such as "Filled 180 cancellation slots in 2026", and its milestones.
+- **STAR stories** drafted by rules from the entries you pick. Every sentence links to its entry; missing parts become questions; "we" is held until you say what you did. Edit, tag, confirm, copy and undo. The confidentiality check runs on every save.
+- **Appraisal** tab: a month-by-month roll-up (totals, milestones, skills, KSF and the top 3 entries) and an appraisal evidence pack for a date window (last 12 months by default), grouped by KSF dimension and by skill. Export as PDF (tagged), Word or Markdown; the whole pack is checked and masked first, and you are told how many items were masked.
+- Optional band settings for the pack: your band, the band you are aiming for, and notes per KSF dimension on what the next band expects. Empty by default; no official band data is bundled.
+- Database migration 11 adds STAR stories. They are in backups and counted when you inspect one.
 
 ## [0.5.0]
 

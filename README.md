@@ -249,6 +249,31 @@ Each milestone shows the entry that reached it. It is saved when you reach it. A
 
 **Friday reminder (optional).** In **Settings**, under **Work log**, tick **Remind me on Fridays to log what I finished** and pick a time (16:00 unless you change it). It is off until you turn it on. The reminder says how many **Add to log?** suggestions are waiting. Opening Sachiva within 12 hours of it takes you to the Work log. It never adds anything by itself, and there is no email.
 
+**Talk about this.** Open **Work log**, then **Talk about this**. Pick a skill or a KSF dimension. Sachiva shows:
+
+- your strongest entries first: ones with an outcome ("so no RTT breaches"), then ones with a number, then how far the work reached, then the newest;
+- totals behind them, for example "Filled 180 cancellation slots in 2026";
+- the milestones for it, such as "First evidence of Supporting others".
+
+Work that did not happen ("Couldn't book…") is never counted as evidence. It still shows in the log, marked **Not counted**.
+
+**STAR stories.** In **Talk about this**, tick one or more entries and press **Draft STAR story**. Sachiva fills Situation, Task, Action and Result from your entries and its own records. It does not use AI and it never makes text up. So:
+
+1. Each sentence shows where it came from, such as "From your entry on Wed 4 Nov".
+2. A part with nothing to go on becomes a question, such as "What changed because of this?"
+3. If an entry says "we", Sachiva asks what you did yourself. Answer in your words, or press **I did all of it**.
+4. Edit any sentence, add your own, and tag skills and KSF dimensions.
+5. Tick **I have read this through and it is right** to confirm the story.
+
+The confidentiality check runs each time you save, with the same **Mask** and **Keep as typed** choices as Log done. **Undo** works for drafts, edits, answers and deletes. Stories are in your backups and counted when you inspect one.
+
+**Appraisal.** The **Appraisal** tab has two parts.
+
+- **Month by month**: each month's totals, milestones, skills and KSF dimensions, and its 3 strongest entries.
+- **Appraisal evidence pack**: pick a date window (the last 12 months unless you change it). The pack groups your entries by KSF dimension and by skill, with totals, STAR stories (confirmed first; others marked "Not yet confirmed") and milestones, each quoting its entry.
+
+You can add **My band**, **Band I'm aiming for**, and a note per KSF dimension on what the next band expects. These are your own words. Sachiva comes with no band data. Left empty, they are left out of the pack. Save the pack as **PDF**, **Word (.docx)** or **Markdown**. The confidentiality check runs over the whole pack first and masks what it finds. Sachiva then tells you how many items it masked.
+
 ### Targets, waiting lists and reports
 
 **Keep a count**
