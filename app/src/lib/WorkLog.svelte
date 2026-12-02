@@ -11,7 +11,7 @@
   import LogGap from './LogGap.svelte'
   import LogOffers from './LogOffers.svelte'
   import LogTotals from './LogTotals.svelte'
-  import { amount, dayLabel, emptyFilter, filtering, gapFilter, isoDay, parseAmount, recentMonths, summaryParts, sureness, toggle } from './workLog'
+  import { amount, dayLabel, emptyFilter, filtering, gapFilter, isoDay, onlyNotDone, parseAmount, recentMonths, summaryParts, sureness, toggle } from './workLog'
 
   // Entries by week, newest first, after any search and filters. Each
   // reading is a guess: the chips can be fixed, and a fix is remembered for
@@ -200,6 +200,7 @@
             <span class="day">{dayLabel(e.day)}</span>
             {#if e.archived}<span class="pill">Archived</span>{/if}
             {#if e.source}<span class="pill soft">From {sourceName[e.source.kind]}</span>{/if}
+            {#if onlyNotDone(e, filter)}<span class="pill neg" title="Work that did not happen is not counted as evidence">Not counted</span>{/if}
             <span class="muted sure" title="How sure Sachiva is about its reading">{r.learned ? 'From your corrections' : sureness(r.confidence)}</span>
           </div>
 
@@ -278,7 +279,7 @@
             </div>
             {#if r.outcome}<p class="outcome {r.polarity}"><b>Outcome:</b> {r.outcome}</p>{/if}
             {#if r.more.length}
-              <p class="muted more">Also: {r.more.map((m) => [m.verb, amount(m)].filter(Boolean).join(' ')).join('; ')}</p>
+              <p class="muted more">Also: {r.more.map((m) => [m.verb, amount(m), m.negated ? '(not done)' : ''].filter(Boolean).join(' ')).join('; ')}</p>
             {/if}
           {/if}
 
@@ -332,6 +333,7 @@
   .week-head span { font-size: 12px; }
   .week-sum { margin: 4px 0 10px; font-size: 13px; overflow-wrap: anywhere; }
   .pill.soft { background: var(--accent-soft); color: var(--accent); }
+  .pill.neg { background: var(--urgent-soft); }
   .empty { padding: 16px 18px; }
   .entries { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; }
   .entry { padding: 14px 16px; }

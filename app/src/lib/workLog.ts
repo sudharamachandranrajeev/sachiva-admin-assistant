@@ -1,6 +1,6 @@
 // Helpers for the work log: the "done:" prefix, how a reading's amount is
 // shown, and reading an amount the user types back in.
-import type { LogFilter, LogGap, Milestone, MilestoneProgress, Reading, Tally } from './api'
+import type { LogFilter, LogGap, Milestone, MilestoneProgress, Reading, Tally, WorkLogEntry } from './api'
 
 /** Largest number an amount may hold; matches core's MAX_QUANTITY. */
 export const MAX_AMOUNT = 1_000_000_000
@@ -168,4 +168,28 @@ export function gapFilter(gap: Pick<LogGap, 'competency' | 'ksf'>): LogFilter {
 export function fullTime(hhmm: string): string {
   const m = hhmm.trim().match(/^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/)
   return m ? `${m[1]}:${m[2]}:${m[3] ?? '00'}` : '16:00:00'
+}
+
+type Clauses = Pick<WorkLogEntry, 'archived' | 'reading'>
+
+/** The parts of an entry that happened: the main reading and its "also",
+ *  leaving out "couldn't book". An archived entry has none. Matches core. */
+export function doneClauses(e: Clauses): Reading[] {
+  return e.archived ? [] : [e.reading, ...e.reading.more].filter((r) => !r.negated)
+}
+
+function matches(rs: Reading[], f: LogFilter): boolean {
+  return (!f.activity || rs.some((r) => r.activity === f.activity))
+    && (!f.competency || rs.some((r) => r.competencies.includes(f.competency!)))
+    && (!f.ksf || rs.some((r) => r.ksf.includes(f.ksf!)))
+}
+
+/** The list shows an entry that matched only on work that did not happen
+ *  ("couldn't book"), or that has nothing done at all. It stays in the list,
+ *  marked, but core does not count it as evidence. */
+export function onlyNotDone(e: Clauses, f: LogFilter): boolean {
+  const all = [e.reading, ...e.reading.more]
+  if (e.archived || !all.some((r) => r.negated)) return false
+  const done = doneClauses(e)
+  return matches(all, f) && !(done.length > 0 && matches(done, f))
 }

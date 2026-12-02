@@ -108,3 +108,21 @@ test('progress, gap filters and the Friday time', () => {
   assert.equal(fullTime(''), '16:00:00')
   assert.equal(fullTime('25:00'), '16:00:00')
 })
+
+const rd = (over) => ({ activity: 'other', competencies: [], ksf: [], negated: false, more: [], ...over })
+test('work that did not happen is marked, not counted as evidence', async () => {
+  const { doneClauses, onlyNotDone } = await import('./workLog.ts')
+  const f = (over = {}) => ({ ...emptyFilter(), ...over })
+  // "Couldn't book 3 patients but chased 2 POs"
+  const mixed = { archived: false, reading: rd({ activity: 'booking', negated: true, competencies: ['service'],
+    more: [rd({ activity: 'chasing', competencies: ['communication'] })] }) }
+  assert.equal(doneClauses(mixed).length, 1)
+  assert.equal(onlyNotDone(mixed, f({ activity: 'booking' })), true)
+  assert.equal(onlyNotDone(mixed, f({ competency: 'service' })), true)
+  assert.equal(onlyNotDone(mixed, f({ activity: 'chasing' })), false)
+  assert.equal(onlyNotDone(mixed, f()), false, 'with no filter the chase is still evidence')
+  const none = { archived: false, reading: rd({ activity: 'booking', negated: true }) }
+  assert.equal(onlyNotDone(none, f()), true)
+  assert.equal(doneClauses({ ...mixed, archived: true }).length, 0)
+  assert.equal(onlyNotDone({ archived: false, reading: rd({ activity: 'booking' }) }, f({ activity: 'booking' })), false)
+})

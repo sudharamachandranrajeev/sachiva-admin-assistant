@@ -437,7 +437,8 @@ pub fn gap(entries: &[Entry], snoozed: &HashMap<String, Date>, today: Date) -> O
     if live.iter().map(|e| e.day).min().is_none_or(|first| first > cut) {
         return None;
     }
-    let last = |f: Filter| live.iter().filter(|e| f.keeps(e, None)).map(|e| e.day).max();
+    // Only work that happened is evidence: "couldn't book" closes no gap.
+    let last = |f: Filter| live.iter().filter(|e| f.evidences(e, None)).map(|e| e.day).max();
     let quiet = |id: &str| snoozed.get(id).is_some_and(|until| *until > today);
     let since = |d: Date| {
         if d.year() == today.year() { d.strftime("%B").to_string() } else { d.strftime("%B %Y").to_string() }
@@ -715,6 +716,21 @@ mod tests {
         assert!(next.text.starts_with("Nothing in your log shows"));
         // The snooze ends after 30 days.
         assert_eq!(gap(&log, &snoozed, today.checked_add(SNOOZE_DAYS.days()).unwrap()).unwrap().id, g.id);
+    }
+
+    #[test]
+    fn work_that_did_not_happen_closes_no_gap() {
+        let today = date(2026, 11, 4);
+        let mut old = entry(1, date(2026, 7, 1), "Ran the team huddle");
+        old.reading.competencies = Competency::ALL.to_vec();
+        let mut recent = entry(2, date(2026, 11, 2), "Booked 6 patients");
+        recent.reading.competencies = Competency::ALL.iter().copied().filter(|c| *c != Competency::Values).collect();
+        let mut couldnt = entry(3, date(2026, 11, 3), "Couldn't book the interpreter for Friday");
+        assert!(couldnt.reading.negated);
+        couldnt.reading.competencies = vec![Competency::Values];
+        let g = gap(&[old, recent, couldnt], &HashMap::new(), today).unwrap();
+        assert_eq!(g.id, "competency:values", "{g:?}");
+        assert_eq!(g.since, Some(date(2026, 7, 1)), "the last time it happened");
     }
 
     #[test]

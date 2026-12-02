@@ -227,7 +227,8 @@ impl Filter {
     }
 
     /// Whether `e` passes every filter but the text, which the store checks.
-    /// A type, skill or KSF filter looks at every clause of the entry.
+    /// A type, skill or KSF filter looks at every clause of the entry, even
+    /// one that did not happen, so the list can still show "couldn't book".
     pub fn keeps(&self, e: &Entry, month: Option<(i16, i8)>) -> bool {
         if e.archived && !self.archived {
             return false;
@@ -236,9 +237,25 @@ impl Filter {
             return false;
         }
         let all: Vec<&Reading> = std::iter::once(&e.reading).chain(e.reading.more.iter()).collect();
-        self.activity.is_none_or(|a| all.iter().any(|r| r.activity == a))
-            && self.competency.is_none_or(|c| all.iter().any(|r| r.competencies.contains(&c)))
-            && self.ksf.as_deref().is_none_or(|k| all.iter().any(|r| r.ksf.iter().any(|x| x == k)))
+        self.matches(&all)
+    }
+
+    /// Whether `e` is evidence for this filter: like [`Filter::keeps`], but
+    /// only the clauses that happened count, and an archived entry never
+    /// does. "Couldn't book the interpreter" is no evidence of booking. Gaps,
+    /// "Talk about this", STAR stories and the appraisal pack use this.
+    pub fn evidences(&self, e: &Entry, month: Option<(i16, i8)>) -> bool {
+        if month.is_some_and(|(y, m)| e.day.year() != y || e.day.month() != m) {
+            return false;
+        }
+        let done = clauses(e);
+        !done.is_empty() && self.matches(&done)
+    }
+
+    fn matches(&self, clauses: &[&Reading]) -> bool {
+        self.activity.is_none_or(|a| clauses.iter().any(|r| r.activity == a))
+            && self.competency.is_none_or(|c| clauses.iter().any(|r| r.competencies.contains(&c)))
+            && self.ksf.as_deref().is_none_or(|k| clauses.iter().any(|r| r.ksf.iter().any(|x| x == k)))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -434,6 +451,30 @@ mod tests {
             assert!(Filter { month: Some(bad.into()), ..Filter::default() }.month().is_err(), "{bad}");
         }
         assert!(Filter { month: Some(" ".into()), ..Filter::default() }.is_empty());
+    }
+
+    #[test]
+    fn evidence_skips_what_did_not_happen_but_the_list_still_shows_it() {
+        let d = date(2026, 11, 4);
+        let e = entry(d, "Couldn't book 3 patients but chased 2 POs");
+        assert!(e.reading.negated && !e.reading.more[0].negated);
+        let booking = Filter { activity: Some(ActivityType::Booking), ..Filter::default() };
+        let chasing = Filter { activity: Some(ActivityType::Chasing), ..Filter::default() };
+        assert!(booking.keeps(&e, None), "the list still finds it");
+        assert!(!booking.evidences(&e, None), "but it is no evidence of booking");
+        assert!(chasing.evidences(&e, None), "the chase happened");
+        let service = Filter { competency: Some(Competency::Service), ..Filter::default() };
+        assert!(service.keeps(&e, None) && !service.evidences(&e, None), "service came only from the booking");
+
+        let none = entry(d, "Couldn't book the interpreter for Friday");
+        assert!(Filter::default().keeps(&none, None));
+        assert!(!Filter::default().evidences(&none, None), "nothing happened at all");
+
+        let mut gone = entry(d, "Chased 2 POs");
+        gone.archived = true;
+        let all = Filter { archived: true, ..Filter::default() };
+        assert!(all.keeps(&gone, None) && !all.evidences(&gone, None), "archived is never evidence");
+        assert!(!chasing.evidences(&entry(d, "Chased 2 POs"), Some((2026, 10))), "month still applies");
     }
 
     #[test]
