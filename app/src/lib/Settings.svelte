@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { getVersion } from '@tauri-apps/api/app'
-  import { api, message, type AiCheck, type AiSent, type AiSettings, type AlarmAccess, type FridayPrompt, type Page, type ReminderSettings } from './api'
+  import { api, message, type AiCheck, type AiSent, type AiSettings, type AlarmAccess, type FridayPrompt, type OnDevice, type Page, type ReminderDevice, type ReminderSettings } from './api'
+  import { ON_DEVICE_CHOICES, choiceHint, choiceLabel, onDeviceNote } from './reminders'
   import { ai } from './ai.svelte'
   import { fullTime } from './workLog'
   import { app, recentErrors } from './state.svelte'
@@ -19,6 +20,8 @@
   let saved = $state<ReminderSettings | null>(null)
   let autostart = $state<boolean | null>(null)
   let friday = $state<FridayPrompt | null>(null)
+  let onDevice = $state<ReminderDevice | null>(null)
+  const phone = $derived(app.status?.platform === 'android')
   let key = $state('')
   let version = $state('')
   let error = $state('')
@@ -36,6 +39,7 @@
       s = await api.settings()
       saved = $state.snapshot(s)
       friday = await api.fridayPrompt()
+      onDevice = await api.reminderDevice()
       version = await getVersion()
       if (app.status?.platform !== 'android') autostart = await api.autostart()
     } catch (e) {
@@ -51,6 +55,17 @@
       await api.setSettings(out)
       saved = $state.snapshot(s)
       app.say('Reminder settings saved.')
+    } catch (e) {
+      app.say(message(e), { error: true })
+    }
+  }
+
+  // Kept on this device only. Saved as soon as it changes.
+  async function saveOnDevice(rule: OnDevice) {
+    try {
+      await api.setReminderDevice(rule)
+      onDevice = await api.reminderDevice()
+      app.say(`Remind on this device: ${ON_DEVICE_CHOICES.find((c) => c.value === rule)?.label}.`)
     } catch (e) {
       app.say(message(e), { error: true })
     }
@@ -200,6 +215,24 @@
       you set those times yourself.
     </p>
     <button class="btn p" disabled={!dirty} onclick={saveReminders}>Save reminder settings</button>
+  {/if}
+  {#if onDevice}
+    {@const d = onDevice}
+    {@const note = onDeviceNote(d)}
+    <fieldset class="on-device">
+      <legend>Remind on this device</legend>
+      <p class="hint">
+        With Sachiva on more than one device, choose where reminders come. This choice stays on this device. Whatever
+        you choose, a reminder you finish, snooze or dismiss on one device goes quiet on all of them.
+      </p>
+      {#each ON_DEVICE_CHOICES as c (c.value)}
+        <label class="check-row choice">
+          <input type="radio" name="on-device" value={c.value} checked={d.rule === c.value} onchange={() => saveOnDevice(c.value)} />
+          <span><b>{choiceLabel(c, d, phone)}</b><span class="hint">{choiceHint(c, phone)}</span></span>
+        </label>
+      {/each}
+      {#if note}<p class="hint warn" role="status">{note}</p>{/if}
+    </fieldset>
   {/if}
 </section>
 
@@ -462,6 +495,29 @@
   }
   .choices .hint {
     margin: 0 0 6px 26px;
+  }
+  .on-device {
+    border: 0;
+    padding: 0;
+    margin: 8px 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .on-device legend {
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .on-device .choice {
+    align-items: flex-start;
+  }
+  .on-device .choice > span {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .on-device .warn {
+    color: var(--urgent);
   }
   .sent-log {
     list-style: none;

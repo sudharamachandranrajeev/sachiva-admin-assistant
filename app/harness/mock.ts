@@ -152,6 +152,14 @@ let logAchievements: any = {
     text: "You haven't logged anything about training or supporting colleagues since August. Done any lately?" },
 }
 let fridayPrompt = { on: Boolean(p.get('friday')), at: '16:00:00' }
+let onDevice = 'whenUsing'
+// ?recent=1 shows the "Reminders in the last hour" card (synthetic jobs).
+let recentReminders: { taskId: string; at: string; kind: string; urgent: boolean; title: string; body: string }[] = p.get('recent')
+  ? [
+      { taskId: 'demo-1', at: new Date(Date.now() - 5 * 60_000).toISOString(), kind: 'due', urgent: true, title: 'Due now: Chase PO-0419', body: '' },
+      { taskId: 'demo-2', at: new Date(Date.now() - 40 * 60_000).toISOString(), kind: 'overdue', urgent: false, title: 'Overdue: Order gloves', body: '' },
+    ]
+  : []
 const logCatalogue = {
   activities: [['booking', 'Booking'], ['cancellation_slots', 'Cancelled slots'], ['waiting_list', 'Waiting list and RTT'], ['chasing', 'Chasing'],
     ['procurement', 'Orders and stock'], ['reporting', 'Reports and data'], ['patient_contact', 'Patient contact'],
@@ -313,6 +321,10 @@ mockIPC((cmd, args: any) => {
     case 'done_tasks': return demo.done
     case 'trash': return []
     case 'get_settings': return demo.settings
+    case 'reminder_device': return { rule: onDevice, default: 'whenUsing', onlyDevice: false }
+    case 'set_reminder_device': onDevice = args.rule; return null
+    case 'recent_reminders': return recentReminders
+    case 'dismiss_reminder': recentReminders = recentReminders.filter((r) => !(r.taskId === args.taskId && r.at === args.at)); return null
     case 'backups': return { folder: '/home/user/.local/share/dev.sachiva.sachiva/backups', files: [
       { name: 'sachiva-2026-10-29.db', kind: 'daily', bytes: 98304 },
       { name: 'pre-update-2026-10-28-171502-0.1.0.db', kind: 'preUpdate', bytes: 94208 },

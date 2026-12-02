@@ -1,5 +1,6 @@
 <script lang="ts">
   import ClashCard from './ClashCard.svelte'
+  import RecentReminders from './RecentReminders.svelte'
   import { flip } from 'svelte/animate'
   import { fade, fly } from 'svelte/transition'
   import CircleAlert from '@lucide/svelte/icons/circle-alert'
@@ -91,6 +92,7 @@
 {/if}
 
 <ClashCard />
+<RecentReminders />
 
 {#if alarmProblem}
   <div class="card banner">

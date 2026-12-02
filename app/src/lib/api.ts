@@ -309,6 +309,28 @@ export interface ReminderSettings {
   weekends: boolean
 }
 
+/** "Remind on this device": kept on each device, never synced. */
+export type OnDevice = 'always' | 'whenUsing' | 'never'
+
+export interface ReminderDevice {
+  rule: OnDevice
+  /** This kind of device's default: phones always, computers when in use. */
+  default: OnDevice
+  /** No other device shares this data, so "when using" reminds always. */
+  onlyDevice: boolean
+}
+
+/** A reminder that came recently and is not answered on any device. */
+export interface RecentReminder {
+  taskId: string
+  /** The moment it was planned for. */
+  at: string
+  kind: string
+  urgent: boolean
+  title: string
+  body: string
+}
+
 export type KeyStorage = 'keyring' | 'file' | 'androidKeystore'
 
 export interface AppStatus {
@@ -789,6 +811,10 @@ export const api = {
   check: (text: string) => invoke<Finding[]>('check_text', { text }),
   settings: () => invoke<ReminderSettings>('get_settings'),
   setSettings: (settings: ReminderSettings) => invoke<void>('set_settings', { settings }),
+  reminderDevice: () => invoke<ReminderDevice>('reminder_device'),
+  setReminderDevice: (rule: OnDevice) => invoke<void>('set_reminder_device', { rule }),
+  recentReminders: () => invoke<RecentReminder[]>('recent_reminders'),
+  dismissReminder: (taskId: string, at: string) => invoke<void>('dismiss_reminder', { taskId, at }),
   setupDone: () => invoke<void>('setup_done'),
   autostart: () => invoke<boolean>('autostart'),
   setAutostart: (on: boolean) => invoke<void>('set_autostart', { on }),
