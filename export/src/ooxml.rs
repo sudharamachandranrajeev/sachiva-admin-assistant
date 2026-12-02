@@ -78,7 +78,7 @@ pub mod check {
             let mut f = z.by_index(i).unwrap();
             let mut data = Vec::new();
             f.read_to_end(&mut data).unwrap();
-            let name = f.name().to_string();
+            let name = f.name().unwrap().to_string();
             if name.ends_with(".xml") || name.ends_with(".rels") {
                 let text = std::str::from_utf8(&data).unwrap();
                 roxmltree::Document::parse(text).unwrap_or_else(|e| panic!("{name}: {e}"));

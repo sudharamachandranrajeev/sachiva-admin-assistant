@@ -10,11 +10,11 @@ sachiva-core = { path = "../core" }
 krilla = "0.8.2"
 krilla-svg = "0.8.1"
 resvg = { version = "0.47", default-features = false, features = ["text"] }
-rust_xlsxwriter = "=0.99.1"
+rust_xlsxwriter = "=0.102.0"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 ttf-parser = "0.25"
-zip = { version = "8", default-features = false, features = ["deflate"] }
+zip = { version = "9.1", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 roxmltree = "0.21"
