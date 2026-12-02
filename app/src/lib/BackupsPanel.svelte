@@ -19,6 +19,7 @@
     manual: 'Made by you',
     preUpdate: 'Before an update',
     beforeRestore: 'Before a restore',
+    beforeSync: "Before using the account's data",
   }
   const shown = $derived(all ? (backups?.files ?? []) : (backups?.files ?? []).slice(0, 5))
   const size = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`)

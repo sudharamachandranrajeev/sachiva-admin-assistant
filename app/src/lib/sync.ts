@@ -1,4 +1,4 @@
-import type { Replaced } from './api'
+import type { Replaced, SyncChecked, SyncDevice, SyncProblem, SyncStatus } from './api'
 
 /** Said on a count card whose totals came out below zero. */
 export const DISAGREE = 'Totals from two devices disagree — check the corrections'
@@ -25,7 +25,55 @@ export function replacedName(r: Replaced): string {
 
 /** Where the replaced version came from, and when it was replaced. */
 export function replacedFrom(r: Replaced, at: (iso: string) => string): string {
-  return `${r.here ? 'Made on this device' : 'Made on another device'} · replaced ${at(r.at)}`
+  const where = r.here ? 'this device' : r.device || 'another device'
+  return `Made on ${where} · replaced ${at(r.at)}`
+}
+
+/** The compact sync status line: null when sync is not set up. */
+export interface SyncLine {
+  text: string
+  /** ok: synced; wait: changes waiting; warn: needs a look. */
+  tone: 'ok' | 'wait' | 'warn'
+  /** Offer to open Tailscale (Android only). */
+  tailscale: boolean
+}
+
+const PROBLEM: Record<SyncProblem, string> = {
+  offline: 'Offline: changes are saved here',
+  tailscale: "Can't reach your sync server. Is Tailscale on?",
+  error: 'Sync needs a look: see Settings › Sync',
+}
+
+/** "Synced 2 min ago", "3 changes waiting", "Offline: changes are saved here", … */
+export function syncLine(s: SyncStatus | null, now: Date = new Date()): SyncLine | null {
+  if (!s) return null
+  if (s.needsRecovery) return { text: 'Sync needs your recovery key: see Settings › Sync', tone: 'warn', tailscale: false }
+  if (!s.signedIn) return null
+  if (s.needsChoice) return { text: 'Sync is waiting: choose how to start in Settings › Sync', tone: 'warn', tailscale: false }
+  if (s.problem) return { text: PROBLEM[s.problem], tone: 'warn', tailscale: s.problem === 'tailscale' }
+  if (s.pending > 0) return { text: `${s.pending} ${s.pending === 1 ? 'change' : 'changes'} waiting`, tone: 'wait', tailscale: false }
+  if (!s.lastSync) return { text: 'Not synced yet', tone: 'wait', tailscale: false }
+  const when = ago(s.lastSync, now)
+  return { text: `Synced ${when}`, tone: 'ok', tailscale: false }
+}
+
+/** How many things wait for the user in Settings › Sync (nav badge). */
+export function syncBadge(s: SyncStatus | null): number {
+  if (!s?.signedIn) return 0
+  return s.replaced + s.clashes + (s.needsChoice ? 1 : 0)
+}
+
+/** "Linux computer · last synced 2 min ago", "Android phone · last change seen 3 h ago". */
+export function deviceSeen(d: SyncDevice, now: Date = new Date()): string {
+  if (d.this) return d.lastSeen ? `${d.kind} · last synced ${ago(d.lastSeen, now)}` : `${d.kind} · not synced yet`
+  return d.lastSeen ? `${d.kind} · last change seen ${ago(d.lastSeen, now)}` : `${d.kind} · no changes seen yet`
+}
+
+/** What Check connection says. */
+export function checkedText(c: SyncChecked): string {
+  if (c.ok) return c.name ? `Your sync server answered (${c.name}).` : 'Your sync server answered.'
+  if (c.problem && c.problem !== 'error') return PROBLEM[c.problem]
+  return c.error ? `Your sync server did not answer: ${c.error}` : 'Your sync server did not answer.'
 }
 
 /** "1 change replaced on another device", "3 changes …"; '' for none. */

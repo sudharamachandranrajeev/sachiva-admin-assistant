@@ -334,8 +334,9 @@
 <section class="card">
   <h2>Your data</h2>
   <p class="muted">
-    Everything stays on this device, in an encrypted database. Nothing is sent anywhere unless you share your work log
-    (Work log › Share, or Sync below). The key that opens it is kept in
+    Your data is kept in an encrypted database on this device. Nothing is sent anywhere unless you share your work log
+    (Work log › Share) or sign in to Sync below, which keeps your records on your other devices, end to end encrypted. The
+    key that opens it is kept in
     {app.status?.keyStorage ? where[app.status.keyStorage] : 'a safe place on this device'}.
   </p>
 

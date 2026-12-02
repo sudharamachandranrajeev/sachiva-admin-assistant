@@ -24,6 +24,7 @@
   import ScoreRing from './ScoreRing.svelte'
   import TaskRow from './TaskRow.svelte'
   import PrioritySelect from './PrioritySelect.svelte'
+  import SyncLine from './SyncLine.svelte'
 
   let { now, alarms }: { now: Date; alarms: AlarmAccess | null } = $props()
 
@@ -63,6 +64,7 @@
     <h1>{greeting(now)}</h1>
     <div class="muted sub">{longDate(now)} · {open} open {open === 1 ? 'job' : 'jobs'}</div>
     <button class="priority-link" onclick={() => (app.managingPriorities = true)}><SlidersHorizontal size={14} aria-hidden="true" /> Manage priorities</button>
+    <div class="dash-sync"><SyncLine {now} /></div>
   </div>
   {#if d}
     <div class="kpis">
@@ -120,7 +122,7 @@
             >
             <button class="btn" onclick={() => app.edit(n.task)}><FolderOpen size={15} aria-hidden="true" /> Open</button>
             <PrioritySelect task={n.task} />
-            {#if !app.focusSessions.some((s) => !s.endedAt)}<button class="btn" onclick={() => app.act(() => api.startFocus(n.task.id), 'Focus started.')}>Start focus</button>{/if}
+            {#if !app.myFocus}<button class="btn" onclick={() => app.act(() => api.startFocus(n.task.id), 'Focus started.')}>Start focus</button>{/if}
           </div>
         </div>
       {/key}
@@ -373,7 +375,10 @@
       grid-template-columns: 1fr;
     }
   }
+  /* On a computer the rail shows the sync line; on a phone it shows here. */
+  .dash-sync { display: none; margin-top: 4px; }
   @media (max-width: 760px) {
+    .dash-sync { display: block; }
     .lanes {
       grid-template-columns: 1fr;
     }

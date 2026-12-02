@@ -11,7 +11,9 @@
   import Undo2 from '@lucide/svelte/icons/undo-2'
   import ShieldCheck from '@lucide/svelte/icons/shield-check'
   import Award from '@lucide/svelte/icons/award'
-  import { api, message, onChanged, type AlarmAccess } from './lib/api'
+  import { api, message, onChanged, onSynced, type AlarmAccess } from './lib/api'
+  import SyncLine from './lib/SyncLine.svelte'
+  import { syncBadge } from './lib/sync'
   import { app, type View } from './lib/state.svelte'
   import { prefs } from './lib/prefs.svelte'
   import Capture from './lib/Capture.svelte'
@@ -50,8 +52,10 @@
     worklog: '',
     lists: '',
     reports: '',
-    settings: '',
+    settings: syncBadge(app.sync) ? String(syncBadge(app.sync)) : '',
   })
+  // Replaced changes and booking clashes wait in Settings › Sync.
+  const syncWaiting = $derived(syncBadge(app.sync))
 
   async function checkAlarms() {
     if (app.status?.platform !== 'android') return
@@ -84,14 +88,20 @@
 
   onMount(() => {
     let unlisten: (() => void) | undefined
+    let unlistenSync: (() => void) | undefined
     ;(async () => {
       try {
         await app.loadStatus()
         if (app.status?.notice) app.say(app.status.notice, { error: true })
         await app.refresh()
+        void app.refreshSync()
         await checkAlarms()
         await fridayPrompt()
-        unlisten = await onChanged(() => app.refresh())
+        unlisten = await onChanged(() => {
+          app.refresh()
+          app.refreshSync()
+        })
+        unlistenSync = await onSynced(() => app.refreshSync())
       } catch (e) {
         failed = message(e)
       }
@@ -100,11 +110,13 @@
     const tick = setInterval(() => {
       now = new Date()
       app.refresh()
+      app.refreshSync()
     }, 30_000)
     const back = () => {
       if (document.visibilityState === 'visible') {
         now = new Date()
         app.refresh()
+        app.refreshSync()
         checkAlarms()
         fridayPrompt()
       }
@@ -112,6 +124,7 @@
     document.addEventListener('visibilitychange', back)
     return () => {
       unlisten?.()
+      unlistenSync?.()
       clearInterval(tick)
       document.removeEventListener('visibilitychange', back)
     }
@@ -157,11 +170,12 @@
       {#each nav as [id, name] (id)}
         {@const NavIcon = navIcons[id]}
         <button class="nav" class:sel={app.view === id} aria-current={app.view === id ? 'page' : undefined} onclick={() => (app.view = id)}>
-          <span class="nav-title"><NavIcon size={18} strokeWidth={1.8} aria-hidden="true" />{name}</span><b>{counts[id]}</b>
+          <span class="nav-title"><NavIcon size={18} strokeWidth={1.8} aria-hidden="true" />{name}</span><b class:alert={id === 'settings' && syncWaiting > 0}>{counts[id]}</b>
         </button>
       {/each}
       <div class="sp"></div>
-      <div class="privacy"><ShieldCheck size={15} aria-hidden="true" /> Private on this device</div>
+      <div class="privacy"><ShieldCheck size={15} aria-hidden="true" /> {app.sync?.signedIn ? 'Private, end-to-end encrypted' : 'Private on this device'}</div>
+      <div class="rail-sync"><SyncLine {now} /></div>
       <button class="capture" onclick={() => (app.capturing = true)} title="Quick capture (N)"><Plus size={18} aria-hidden="true" /> Quick capture</button>
       <button class="undo" onclick={() => app.undo()} title="Undo the last change (Ctrl+Z)"><Undo2 size={15} aria-hidden="true" /> Undo last change</button>
     </nav>
@@ -191,7 +205,7 @@
       {#each nav as [id, name] (id)}
         {@const NavIcon = navIcons[id]}
         <button class:sel={app.view === id} aria-current={app.view === id ? 'page' : undefined} onclick={() => (app.view = id)}
-          ><NavIcon size={18} strokeWidth={1.8} aria-hidden="true" /><span>{id === 'dashboard' ? 'Home' : id === 'worklog' ? 'Log' : name}</span></button
+          ><NavIcon size={18} strokeWidth={1.8} aria-hidden="true" /><span>{id === 'dashboard' ? 'Home' : id === 'worklog' ? 'Log' : name}</span>{#if id === 'settings' && syncWaiting}<i class="dot" aria-label="{syncWaiting} to check in Sync"></i>{/if}</button
         >
       {/each}
       <button class="fab" aria-label="Quick capture" onclick={() => (app.capturing = true)}><Plus size={24} aria-hidden="true" /></button>
@@ -269,7 +283,9 @@
   }
   .rail-label { padding: 10px 12px 5px; font-size: 10px; font-weight: 700; letter-spacing: .12em; color: var(--muted); }
   .nav-title { display: inline-flex; align-items: center; gap: 11px; }
-  .privacy { display: flex; align-items: center; gap: 8px; padding: 12px; color: var(--muted); font-size: 11px; }
+  .privacy { display: flex; align-items: center; gap: 8px; padding: 12px 12px 4px; color: var(--muted); font-size: 11px; }
+  .rail-sync { padding: 0 12px 10px; }
+  .dot { position: absolute; top: 6px; right: 10px; width: 8px; height: 8px; border-radius: 50%; background: var(--urgent); }
   .nav {
     padding: 11px 12px;
     border-radius: 10px;
@@ -293,6 +309,10 @@
   .nav b {
     font-weight: 500;
     font-size: 12px;
+  }
+  .nav b.alert {
+    color: var(--urgent);
+    font-weight: 700;
   }
   .sp {
     flex: 1;
@@ -414,6 +434,7 @@
       z-index: 5;
     }
     .dock button {
+      position: relative;
       font-size: 10px;
       color: var(--muted);
       display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;

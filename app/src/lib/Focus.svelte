@@ -6,7 +6,10 @@
   import { when } from './time'
 
   let clock = $state(Date.now())
-  const active = $derived(app.focusSessions.find((s) => !s.endedAt))
+  // Each device runs its own session; another device's shows only as a note
+  // here, and joins the time log once it stops there.
+  const active = $derived(app.myFocus)
+  const elsewhere = $derived(app.focusSessions.filter((s) => !s.endedAt && s !== active && s.device && s.device !== app.deviceId))
   const recent = $derived(app.focusSessions.filter((s) => s.endedAt))
   onMount(() => {
     const timer = setInterval(() => (clock = Date.now()), 1000)
@@ -31,6 +34,9 @@
   {:else}
     <p class="muted">Start a timer on a job to record your time.</p>
   {/if}
+  {#each elsewhere as other (other.id)}
+    <p class="muted hint">Running on another device: <b>{other.title}</b>. Stop it there.</p>
+  {/each}
   {#if recent.length}
     <details>
       <summary>Time log ({recent.length})</summary>

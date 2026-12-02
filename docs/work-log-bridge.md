@@ -28,7 +28,8 @@ it. The message is the same whichever way it travels.
    | `updated` | when Sachiva wrote it, UTC ISO 8601 (`2026-11-30T09:00:00Z`) |
 
    Sachiva writes it; Udyoga and Vidya only read it. It syncs end to end
-   encrypted like every Brahma table. Sachiva syncs nothing else yet.
+   encrypted like every Brahma table. Sachiva's own records sync in their
+   own `sachiva_*` tables, which Udyoga and Vidya do not read.
 
 ## Reading rules
 

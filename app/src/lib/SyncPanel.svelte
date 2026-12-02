@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { api, message, type Replaced, type SyncStatus } from './api'
+  import { api, message, type Replaced, type SyncDevices, type SyncStatus } from './api'
   import { app } from './state.svelte'
-  import { replacedCount, replacedFrom, replacedName } from './sync'
+  import { checkedText, deviceSeen, replacedCount, replacedFrom, replacedName, syncLine } from './sync'
 
-  // Settings > Sync: a Brahma account keeps the shared work log up to date
-  // for Udyoga and Vidya on your other devices. Only that one row syncs;
-  // your jobs, clinic records and settings stay on this device.
+  // Settings > Sync: a Brahma account keeps every Sachiva record the same
+  // on all your devices, end to end encrypted, and the shared work log up
+  // to date for Udyoga and Vidya. Settings that belong to one device stay
+  // on it.
   let status = $state<SyncStatus | null>(null)
   let how = $state<'signin' | 'link'>('signin')
   let server = $state('')
@@ -22,9 +23,36 @@
   // Changes a newer edit from another device replaced: never lost silently.
   let replaced = $state<Replaced[]>([])
 
+  // The account's devices, read from the server when the panel opens.
+  let devices = $state<SyncDevices | null>(null)
+  let naming = $state(false)
+  let name = $state('')
+  let checked = $state('')
+  let clock = $state(new Date())
+
   onMount(() => {
     api.syncStatus().then((s) => (status = s)).catch((e) => (error = message(e)))
+    const t = setInterval(() => (clock = new Date()), 30_000)
+    return () => clearInterval(t)
   })
+  // Keep the app's status line in step with what this panel learns.
+  $effect(() => {
+    if (status) app.sync = status
+  })
+  // Background syncs update the app's copy; show them here too.
+  $effect(() => {
+    const s = app.sync
+    if (s && status && !busy && (s.lastSync !== status.lastSync || s.pending !== status.pending || s.lastError !== status.lastError)) status = s
+  })
+  $effect(() => {
+    if (!status?.signedIn || status.needsRecovery) return
+    void status.lastSync
+    loadDevices()
+  })
+  function loadDevices() {
+    api.syncDevices().then((d) => (devices = d), () => (devices = null))
+  }
+  const line = $derived(syncLine(status, clock))
   $effect(() => {
     void app.version
     void status?.lastSync
@@ -56,13 +84,13 @@
     run(async () => {
       status = await api.syncSignIn(server.trim(), email.trim(), password)
       password = ''
-      if (status.signedIn && !status.needsRecovery) app.say('Signed in. The work log syncs from now on.')
+      if (status.signedIn && !status.needsRecovery && !status.needsChoice) app.say('Signed in. Sachiva syncs from now on.')
     })
   const unlock = () =>
     run(async () => {
       status = await api.syncRecovery(recovery.trim())
       recovery = ''
-      app.say('Signed in. The work log syncs from now on.')
+      if (!status.needsChoice) app.say('Signed in. Sachiva syncs from now on.')
     })
   const useLink = () =>
     run(async () => {
@@ -93,6 +121,26 @@
       replaced = await api.syncReplaced()
       status = await api.syncStatus()
     })
+  const start = (how: 'merge' | 'useAccount') =>
+    run(async () => {
+      status = await api.syncFirst(how)
+      await app.refresh()
+      app.say(how === 'merge' ? 'Synced. Records from both are kept.' : "Synced. This device now has the account's records; a backup of what was here is in Backups.")
+    })
+  const check = () =>
+    run(async () => {
+      checked = checkedText(await api.syncCheck())
+    })
+  const rename = () =>
+    run(async () => {
+      status = await api.syncRenameDevice(name)
+      naming = false
+      app.say('Renamed. Your other devices see the new name after the next sync.')
+    })
+  const tailscale = () =>
+    run(async () => {
+      if (!(await api.syncOpenTailscale())) error = 'Tailscale is not installed on this phone.'
+    })
   const signOut = () =>
     run(async () => {
       status = await api.syncSignOut()
@@ -103,10 +151,22 @@
 <section class="card">
   <h2>Sync</h2>
   <p class="muted">
-    Brahma sync keeps the work log you share with Udyoga and Vidya up to date on your other devices, end to end
-    encrypted. Only that one shared log syncs: your jobs, clinic records and settings stay on this device. It is off until
-    you sign in.
+    Brahma sync keeps your jobs, clinic lists, counts, focus time and work log the same on all your devices, end to end
+    encrypted: the server cannot read them. It also keeps the work log you share with Udyoga and Vidya up to date. It is off
+    until you sign in.
   </p>
+  <details class="what">
+    <summary>What syncs, and what stays on this device</summary>
+    <p class="hint">
+      <b>Syncs:</b> jobs (and the trash), templates, waiting lists and their figures, counts, clinic references and cancelled
+      slots, focus sessions, priority levels, calendar imports, the work log with its milestones and stories, reminder
+      settings, appraisal pack bands and the Friday prompt.
+    </p>
+    <p class="hint">
+      <b>Stays on this device:</b> the look and theme, AI help settings and its sent log, window and tray, starting with the
+      computer, updates, undo history, backups, the recovery key and this device's name for itself.
+    </p>
+  </details>
 
   {#if !status}
     <p class="hint">Reading…</p>
@@ -114,9 +174,25 @@
     <p>
       Signed in as <b>{status.email ?? 'your account'}</b>{#if status.server}{' '}on <code>{status.server}</code>{/if}.
     </p>
+    {#if status.needsChoice}
+      <div class="box choice">
+        <b>This device already has records</b>
+        <p class="hint">Choose once how to start. Nothing has been sent yet.</p>
+        <div class="option">
+          <button class="btn p" disabled={busy} onclick={() => start('merge')}>Merge (keep both)</button>
+          <span class="hint">Keep what is here and add the account's records. Where both have the same record, the account's copy is kept.</span>
+        </div>
+        <div class="option">
+          <button class="btn" disabled={busy} onclick={() => start('useAccount')}>Use the account's data</button>
+          <span class="hint">Back up this device first (Settings › Backups), then replace its records with the account's.</span>
+        </div>
+      </div>
+    {/if}
+    {#if line}<p class="line {line.tone}" role="status">{line.text}{#if line.tailscale && app.status?.platform === 'android'}{' '}<button class="link" disabled={busy} onclick={tailscale}>Open Tailscale</button>{/if}</p>{/if}
     <p class="hint">
       Last synced: {when(status.lastSync)}{#if status.pending}{' · '}{status.pending} waiting to send{/if}. Sachiva syncs a
-      few seconds after the log changes and when it opens.
+      few seconds after each change, when it opens, when you leave it, and every 15 minutes. Offline, changes are saved here
+      and go out once the server answers again.
     </p>
     {#if status.replaced || status.clashes}
       <p class="badges">
@@ -124,10 +200,42 @@
         {#if status.clashes}<span class="badge red">{status.clashes} booking {status.clashes === 1 ? 'clash' : 'clashes'} to check</span>{/if}
       </p>
     {/if}
-    {#if status.lastError}<p class="error" role="alert">{status.lastError}</p>{/if}
+    {#if status.lastError && status.problem === 'error'}<p class="error" role="alert">{status.lastError}</p>{/if}
     <div class="row">
-      <button class="btn p" disabled={busy} onclick={syncNow}>Sync now</button>
+      <button class="btn p" disabled={busy || status.needsChoice} onclick={syncNow}>Sync now</button>
+      <button class="btn" disabled={busy} onclick={check}>Check connection</button>
       <button class="btn" disabled={busy} onclick={signOut}>Sign out</button>
+    </div>
+    {#if checked}<p class="hint" role="status">{checked}</p>{/if}
+
+    <div class="box">
+      <b>Devices</b>
+      {#if devices}
+        <ul class="devices">
+          {#each devices.devices as d (d.id)}
+            <li>
+              <div>
+                <div class="name">{d.name}{#if d.this}{' '}<span class="badge">this device</span>{/if}</div>
+                <div class="hint">{deviceSeen(d, clock)}</div>
+              </div>
+              {#if d.this && !naming}<button class="btn" disabled={busy} onclick={() => { name = status?.deviceName ?? d.name; naming = true }}>Rename</button>{/if}
+            </li>
+          {/each}
+        </ul>
+        {#if devices.others}<p class="hint">Also on this account: {devices.others} {devices.others === 1 ? 'device or app' : 'devices or apps'} without a Sachiva name (Udyoga, Vidya, or a Sachiva not yet updated).</p>{/if}
+        {#if !devices.reached}<p class="hint">The server did not answer, so this is the list as this device last saw it.</p>{/if}
+      {:else}
+        <p class="hint">Reading…</p>
+      {/if}
+      {#if naming}
+        <label class="rename">This device's name
+          <input bind:value={name} maxlength="40" autocomplete="off" />
+        </label>
+        <div class="row">
+          <button class="btn p" disabled={busy || !name.trim()} onclick={rename}>Save name</button>
+          <button class="btn" disabled={busy} onclick={() => (naming = false)}>Cancel</button>
+        </div>
+      {/if}
     </div>
   {:else if status.needsRecovery}
     <div class="box">
@@ -247,5 +355,19 @@
   .replaced { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
   .replaced li { display: flex; gap: 10px; justify-content: space-between; align-items: center; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line); }
   .replaced li > div:first-child { min-width: 0; flex: 1; }
+  .devices { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+  .devices li { display: flex; gap: 10px; justify-content: space-between; align-items: center; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line); }
+  .devices li > div:first-child { min-width: 0; flex: 1; }
+  .option { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .option .hint { flex: 1; min-width: 200px; }
+  .choice { border-color: var(--accent); }
+  .line { font-size: 13px; font-weight: 600; color: var(--muted); }
+  .line.ok { color: var(--ok); }
+  .line.wait { color: var(--accent); }
+  .line.warn { color: var(--urgent); }
+  .link { color: var(--accent); text-decoration: underline; font-weight: 600; }
+  .what summary { cursor: pointer; font-size: 13px; color: var(--accent); }
+  .what p { margin-top: 6px; }
+  .rename { display: flex; flex-direction: column; gap: 4px; font-size: 13px; max-width: 420px; }
   .name { overflow-wrap: anywhere; }
 </style>

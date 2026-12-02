@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ago, replacedCount, replacedFrom, replacedName } from './sync.ts'
+import { ago, checkedText, deviceSeen, replacedCount, replacedFrom, replacedName, syncBadge, syncLine } from './sync.ts'
 import { shownPriorityId } from './importance.ts'
 
 const now = new Date('2026-11-30T09:00:00Z')
@@ -15,16 +15,55 @@ test('last synced reads in plain words', () => {
   assert.equal(ago('2026-11-25T09:00:00Z', now), '5 days ago')
 })
 
-const r = (over) => ({ table: 'sachiva_task', id: 't1', kind: 'Job', title: 'Order gloves', here: false, at: '2026-11-30T08:00:00Z', deleted: false, canRestore: true, ...over })
+const r = (over) => ({ table: 'sachiva_task', id: 't1', kind: 'Job', title: 'Order gloves', here: false, device: 'Ward laptop', at: '2026-11-30T08:00:00Z', deleted: false, canRestore: true, ...over })
 test('replaced changes are named and placed', () => {
   assert.equal(replacedName(r({})), 'Job: Order gloves')
   assert.equal(replacedName(r({ deleted: true })), 'Job: Order gloves (deleted)')
   assert.equal(replacedName(r({ kind: 'Dismissed suggestion', title: '' })), 'Dismissed suggestion')
-  assert.equal(replacedFrom(r({}), () => 'today'), 'Made on another device · replaced today')
+  assert.equal(replacedFrom(r({}), () => 'today'), 'Made on Ward laptop · replaced today')
+  assert.equal(replacedFrom(r({ device: '' }), () => 'today'), 'Made on another device · replaced today')
   assert.equal(replacedFrom(r({ here: true }), () => 'today'), 'Made on this device · replaced today')
   assert.equal(replacedCount(0), '')
   assert.equal(replacedCount(1), '1 change replaced on another device')
   assert.equal(replacedCount(3), '3 changes replaced on another device')
+})
+
+const st = (over) => ({
+  signedIn: true, server: 'https://sync.example.org', email: 'a@example.com', needsRecovery: false, joinCode: null,
+  lastSync: '2026-11-30T08:58:00Z', lastError: null, problem: null, pending: 0, held: 0, replaced: 0, clashes: 0,
+  needsChoice: false, deviceName: 'Ward laptop', ...over,
+})
+test('the sync status line reads in plain words', () => {
+  assert.equal(syncLine(null, now), null)
+  assert.equal(syncLine(st({ signedIn: false }), now), null, 'nothing to say before signing in')
+  assert.deepEqual(syncLine(st({}), now), { text: 'Synced 2 min ago', tone: 'ok', tailscale: false })
+  assert.equal(syncLine(st({ lastSync: '2026-11-30T08:59:40Z' }), now).text, 'Synced just now')
+  assert.equal(syncLine(st({ lastSync: null }), now).text, 'Not synced yet')
+  assert.deepEqual(syncLine(st({ pending: 1 }), now), { text: '1 change waiting', tone: 'wait', tailscale: false })
+  assert.equal(syncLine(st({ pending: 3 }), now).text, '3 changes waiting')
+  assert.equal(syncLine(st({ pending: 3, problem: 'offline' }), now).text, 'Offline: changes are saved here')
+  assert.deepEqual(syncLine(st({ problem: 'tailscale' }), now), { text: "Can't reach your sync server. Is Tailscale on?", tone: 'warn', tailscale: true })
+  assert.equal(syncLine(st({ problem: 'error' }), now).text, 'Sync needs a look: see Settings › Sync')
+  assert.equal(syncLine(st({ needsChoice: true, problem: 'offline' }), now).text, 'Sync is waiting: choose how to start in Settings › Sync')
+  assert.equal(syncLine(st({ signedIn: false, needsRecovery: true }), now).tone, 'warn')
+})
+
+test('the nav badge counts what waits for the user', () => {
+  assert.equal(syncBadge(null), 0)
+  assert.equal(syncBadge(st({ signedIn: false, replaced: 2 })), 0)
+  assert.equal(syncBadge(st({ replaced: 2, clashes: 1 })), 3)
+  assert.equal(syncBadge(st({ needsChoice: true })), 1)
+})
+
+test('devices and connection checks read in plain words', () => {
+  const d = { id: 'a', name: 'Ward laptop', kind: 'Linux computer', lastSeen: '2026-11-30T06:00:00Z', this: false }
+  assert.equal(deviceSeen(d, now), 'Linux computer · last change seen 3 h ago')
+  assert.equal(deviceSeen({ ...d, lastSeen: null }, now), 'Linux computer · no changes seen yet')
+  assert.equal(deviceSeen({ ...d, this: true, lastSeen: null }, now), 'Linux computer · not synced yet')
+  assert.equal(checkedText({ ok: true, name: 'Home', problem: null, error: null }), 'Your sync server answered (Home).')
+  assert.equal(checkedText({ ok: true, name: null, problem: null, error: null }), 'Your sync server answered.')
+  assert.equal(checkedText({ ok: false, name: null, problem: 'tailscale', error: 'Sync server unreachable' }), "Can't reach your sync server. Is Tailscale on?")
+  assert.equal(checkedText({ ok: false, name: null, problem: 'error', error: 'That address is not a Brahma sync server' }), 'Your sync server did not answer: That address is not a Brahma sync server')
 })
 
 const levels = { revision: 3, levels: [{ id: 'low', label: 'Low' }, { id: 'normal', label: 'Normal' }, { id: 'high', label: 'High' }] }

@@ -327,7 +327,7 @@ export interface AlarmAccess {
   batteryUnrestricted: boolean
 }
 
-export type BackupKind = 'daily' | 'manual' | 'preUpdate' | 'beforeRestore'
+export type BackupKind = 'daily' | 'manual' | 'preUpdate' | 'beforeRestore' | 'beforeSync'
 
 export interface Backup {
   name: string
@@ -390,7 +390,10 @@ export interface ShareStatus {
   canUseFolder: boolean
 }
 
-/** Settings > Sync: Brahma sync of the shared work-log row. */
+/** What went wrong on the last sync try. */
+export type SyncProblem = 'offline' | 'tailscale' | 'error'
+
+/** Settings > Sync: Brahma sync of every record and the shared work-log row. */
 export interface SyncStatus {
   signedIn: boolean
   server: string | null
@@ -401,6 +404,8 @@ export interface SyncStatus {
   joinCode: string | null
   lastSync: string | null
   lastError: string | null
+  /** What kind of trouble lastError is. */
+  problem: SyncProblem | null
   pending: number
   /** Records from other devices held back: made by a newer Sachiva. */
   held: number
@@ -408,6 +413,38 @@ export interface SyncStatus {
   replaced: number
   /** Booking clashes to settle. */
   clashes: number
+  /** Signed in, but this device holds records: sync waits for Merge or Use the account's data. */
+  needsChoice: boolean
+  /** This device's name, as the others see it. */
+  deviceName: string
+}
+
+/** One device of the account. */
+export interface SyncDevice {
+  id: string
+  name: string
+  /** "Android phone", "Linux computer", … */
+  kind: string
+  /** When it last changed anything this device has seen (for this device: last sync). */
+  lastSeen: string | null
+  this: boolean
+}
+
+export interface SyncDevices {
+  devices: SyncDevice[]
+  /** Devices on the account with no Sachiva name: Udyoga, Vidya, or a Sachiva not yet updated. */
+  others: number
+  /** False when the server did not answer: the list is what this device knows. */
+  reached: boolean
+  error: string | null
+}
+
+/** What Check connection found. */
+export interface SyncChecked {
+  ok: boolean
+  name: string | null
+  problem: SyncProblem | null
+  error: string | null
 }
 
 /** A version of a record that a newer change from another device replaced. */
@@ -419,6 +456,8 @@ export interface Replaced {
   title: string
   /** Made on this device (else on another one). */
   here: boolean
+  /** "this device", the other device's name, or "another device (3f2a)". */
+  device: string
   /** When it was replaced. */
   at: string
   /** The replaced version was a deletion. */
@@ -721,6 +760,15 @@ export const api = {
   clinicClashes: () => invoke<ClinicClash[]>('clinic_clashes'),
   resolveClinicClash: (clashId: string, keep: ClashPairing | null) => invoke<null>('resolve_clinic_clash', { clashId, keep }),
   syncSignOut: () => invoke<SyncStatus>('sync_sign_out'),
+  /** First sync on a device that holds records. */
+  syncFirst: (start: 'merge' | 'useAccount') => invoke<SyncStatus>('sync_first', { start }),
+  syncDevices: () => invoke<SyncDevices>('sync_devices'),
+  syncCheck: () => invoke<SyncChecked>('sync_check'),
+  syncRenameDevice: (name: string) => invoke<SyncStatus>('sync_rename_device', { name }),
+  /** Android: false when Tailscale is not installed. */
+  syncOpenTailscale: () => invoke<boolean>('sync_open_tailscale'),
+  /** The id this device's focus sessions carry. */
+  thisDevice: () => invoke<string>('this_device'),
   fridayPrompt: () => invoke<FridayPrompt>('get_friday_prompt'),
   setFridayPrompt: (prompt: FridayPrompt) => invoke<null>('set_friday_prompt', { prompt }),
   fridayOpensLog: () => invoke<boolean>('friday_opens_log'),
@@ -788,6 +836,11 @@ export function onUpdateProgress(f: (done: number, total: number | null) => void
 /** Calls `f` whenever the data changes on the Rust side. */
 export function onChanged(f: () => void): Promise<UnlistenFn> {
   return listen('changed', f)
+}
+
+/** A background sync finished (or failed). */
+export function onSynced(f: () => void): Promise<UnlistenFn> {
+  return listen('sync', f)
 }
 
 /** Commands reject with a plain-language string; anything else becomes one. */

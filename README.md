@@ -323,11 +323,27 @@ choose where to save it. Use Brahma sync to keep your other devices up to date.
 2. Enter your Brahma server address, email and password and press **Sign in**. The first time on a device, Sachiva
    asks for your account's recovery key once. Or choose **Use a link from another device**: paste the pairing link
    from a device that is already signed in, check the code matches, and approve it there.
-3. That is all. Sachiva syncs a few seconds after the log changes and each time it opens. **Sync now** syncs at
-   once; the panel shows when it last synced.
+3. If this device already has records, Sachiva asks once how to start: **Merge (keep both)** keeps what is here and
+   adds the account's records; **Use the account's data** backs this device up first (Settings → Backups), then
+   replaces its records with the account's. A new, empty device just syncs.
+4. That is all. Sachiva syncs a few seconds after each change, when it opens, when you come back to it after a
+   minute, when you leave it, and every 15 minutes. **Sync now** syncs at once; **Check connection** asks the server
+   if it is there. A short line in the sidebar (on a phone, on Home) says "Synced 2 min ago", "3 changes waiting",
+   "Offline: changes are saved here" or "Can't reach your sync server. Is Tailscale on?". While the server cannot
+   be reached, Sachiva tries less often, down to every 15 minutes; your edits never wait for it.
 
-Only the shared work log syncs, as one end-to-end encrypted row. Your jobs, clinic records and settings stay on this
-device. The sign-in and keys are kept in your computer's password store (on Android, encrypted with the database key,
+Every Sachiva record syncs, end to end encrypted: jobs and the trash, templates, waiting lists, counts, clinic
+references and slots, focus sessions, priority levels, calendar imports, the work log with its milestones and
+stories, reminder settings and the Friday prompt. The shared work log for Udyoga and Vidya syncs too. Settings that
+belong to one device stay on it: the look and theme, AI help and its sent log, window and tray, starting with the
+computer, updates, undo history, backups and the recovery key.
+
+Each device has a name (at first the computer's name, or "Android phone") that your other devices show in
+**Settings → Sync → Devices**, with when each last changed anything. A focus timer runs on the device that started
+it; the others show it as running there, and stop it there. When two devices change the same record, the later
+change is kept and the other one is listed under **Replaced changes** to bring back if you need it.
+
+The sign-in and keys are kept in your computer's password store (on Android, encrypted with the database key,
 which the phone's secure key store protects). **Sign out** removes them from this device; your account and your other
 devices keep their copy.
 
@@ -376,10 +392,10 @@ description.
 
 ## 🔒 Your data
 
-- Everything stays on your device. Sachiva sends nothing anywhere and needs no account. There are two
-  exceptions, both off unless you turn them on: optional AI help, which sends only the text you see in a preview
-  after you press **Send**; and sharing your work log with Udyoga and Vidya (a file you place, or Brahma sync of
-  that one masked log). See [Sharing with Udyoga and Vidya](#sharing-with-udyoga-and-vidya).
+- Everything stays on your device. Sachiva sends nothing anywhere and needs no account. There are three
+  exceptions, all off unless you turn them on: optional AI help, which sends only the text you see in a preview
+  after you press **Send**; sharing your work log with Udyoga and Vidya (a file you place); and Brahma sync, which keeps your records
+  on your own devices through your own server, end to end encrypted. See [Sharing with Udyoga and Vidya](#sharing-with-udyoga-and-vidya).
 - The database is encrypted (SQLCipher). Its key is kept in your computer's password store, or in the
   phone's secure key store on Android.
 - A backup is made once a day; the last 14 are kept, encrypted with the same key.
