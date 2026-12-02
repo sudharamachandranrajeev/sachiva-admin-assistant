@@ -3,12 +3,15 @@
   import Pencil from '@lucide/svelte/icons/pencil'
   import Check from '@lucide/svelte/icons/check'
   import Search from '@lucide/svelte/icons/search'
-  import { api, message, type Finding, type LogChoice, type LogFilter, type LogSourceKind, type LogWeek, type WorkLogCatalogue, type WorkLogEntry } from './api'
+  import { tick } from 'svelte'
+  import { api, message, type Finding, type LogChoice, type LogFilter, type LogGap as Gap, type LogSourceKind, type LogWeek, type WorkLogCatalogue, type WorkLogEntry } from './api'
   import { app } from './state.svelte'
   import LogDone, { catalogue } from './LogDone.svelte'
+  import LogAchievements from './LogAchievements.svelte'
+  import LogGap from './LogGap.svelte'
   import LogOffers from './LogOffers.svelte'
   import LogTotals from './LogTotals.svelte'
-  import { amount, dayLabel, emptyFilter, filtering, isoDay, parseAmount, recentMonths, summaryParts, sureness, toggle } from './workLog'
+  import { amount, dayLabel, emptyFilter, filtering, gapFilter, isoDay, parseAmount, recentMonths, summaryParts, sureness, toggle } from './workLog'
 
   // Entries by week, newest first, after any search and filters. Each
   // reading is a guess: the chips can be fixed, and a fix is remembered for
@@ -18,6 +21,14 @@
   let filter = $state<LogFilter>(emptyFilter())
   let loaded = $state(false)
   const months = recentMonths()
+  let logBox = $state<LogDone>()
+
+  // A gap suggestion: show the entries about it and put the cursor in Log done.
+  async function openGap(gap: Gap) {
+    filter = gapFilter(gap)
+    await tick()
+    logBox?.focus()
+  }
 
   // The entry being corrected, as a draft.
   let fixing = $state<string | null>(null)
@@ -116,7 +127,17 @@
   <p class="muted">What you finished, newest first. Sachiva reads each entry on this device. Fix anything it got wrong.</p>
 </div>
 
-<LogDone />
+<div class="tabs" role="tablist" aria-label="Work log">
+  {#each [['log', 'Log'], ['achievements', 'Achievements']] as [id, name] (id)}
+    <button role="tab" aria-selected={app.logTab === id} class:sel={app.logTab === id} onclick={() => (app.logTab = id as typeof app.logTab)}>{name}</button>
+  {/each}
+</div>
+
+{#if app.logTab === 'achievements'}
+  <LogAchievements />
+{:else}
+<LogDone bind:this={logBox} />
+<LogGap onOpen={openGap} />
 
 <LogOffers />
 <LogTotals />
@@ -274,9 +295,28 @@
     </ul>
   </section>
 {/each}
+{/if}
 
 <style>
   .top p { margin: 4px 0 0; }
+  .tabs {
+    display: flex;
+    gap: 4px;
+    margin: 14px 0 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .tabs button {
+    padding: 8px 14px;
+    min-height: 40px;
+    color: var(--muted);
+    font-weight: 600;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+  }
+  .tabs button.sel {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+  }
   .filters { margin: 18px 0 6px; display: flex; flex-direction: column; gap: 8px; }
   .search { position: relative; display: flex; align-items: center; color: var(--muted); }
   .search :global(svg) { position: absolute; left: 12px; pointer-events: none; }

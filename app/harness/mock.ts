@@ -3,7 +3,9 @@
 // waiting; with view=reports), theme, platform, mode
 // (ok, locked, first, setup), update (an update is waiting), kind (install kind),
 // logsearch (words typed into the Work log search), offerheld (Add a suggestion
-// the checker stops), nooffers (no "Add to log?" suggestions).
+// the checker stops), nooffers (no "Add to log?" suggestions), logtab
+// (achievements), nogap (no gap suggestion), unlock (a milestone just reached),
+// friday (the Friday reminder is on).
 import { mockIPC } from '@tauri-apps/api/mocks'
 import demo from './demo.json'
 
@@ -119,6 +121,30 @@ let logOffers = p.get('nooffers') ? [] : [
     text: 'Received all 20 items on order: Sterile packs', items: ['task:0192f0c4-0000-7000-8000-000000000022'],
     reading: reading({ activity: 'procurement', verb: 'receive', quantity: 20, unit: 'items' }) },
 ]
+const milestone = (id: string, kind: string, title: string, e: any, unlockedAt: string, over: object = {}) => ({ id, kind, title,
+  activity: null, unit: null, competency: null, month: null, day: e.day, entryId: e.id, entryText: e.text, unlockedAt, ...over })
+const logMilestones = [
+  milestone('amount:cancellation_slots:cancellation slots:10', 'amount', '10 cancellation slots filled', workLog[0], '2026-11-04T16:00:00Z',
+    { activity: 'cancellation_slots', unit: 'cancellation slots' }),
+  milestone('best:cancellation_slots:cancellation slots:2026-11', 'bestMonth', 'Your best month for cancellation slots: November 2026', workLog[0],
+    '2026-11-04T16:00:00Z', { activity: 'cancellation_slots', unit: 'cancellation slots', month: '2026-11' }),
+  milestone('first:activity:chasing', 'firstActivity', 'First time logged: Chasing', workLog[1], '2026-11-04T15:00:00Z', { activity: 'chasing' }),
+  milestone('amount:waiting_list:pathways:10', 'amount', '10 pathways logged', workLog[4], '2026-10-30T16:00:00Z',
+    { activity: 'waiting_list', unit: 'pathways' }),
+  milestone('first:competency:supporting', 'firstCompetency', 'First evidence of Supporting others', workLog[6], '2026-10-28T16:00:00Z',
+    { competency: 'supporting' }),
+]
+let logAchievements: any = {
+  unlocked: logMilestones,
+  nextUp: [
+    { id: 'amount:waiting_list:pathways:50', text: '40 of 50 pathways logged', have: 40, need: 50 },
+    { id: 'all:competencies', text: '9 of 12 skills have evidence', have: 9, need: 12 },
+    { id: 'amount:cancellation_slots:cancellation slots:50', text: '20 of 50 cancellation slots filled', have: 20, need: 50 },
+  ],
+  gap: p.get('nogap') ? null : { id: 'competency:supporting', competency: 'supporting', ksf: null, since: '2026-08-03',
+    text: "You haven't logged anything about training or supporting colleagues since August. Done any lately?" },
+}
+let fridayPrompt = { on: Boolean(p.get('friday')), at: '16:00:00' }
 const logCatalogue = {
   activities: [['booking', 'Booking'], ['cancellation_slots', 'Cancelled slots'], ['waiting_list', 'Waiting list and RTT'], ['chasing', 'Chasing'],
     ['procurement', 'Orders and stock'], ['reporting', 'Reports and data'], ['patient_contact', 'Patient contact'],
@@ -160,6 +186,11 @@ mockIPC((cmd, args: any) => {
       return { entry: workLog[0], findings: [] }
     }
     case 'dismiss_work_log_offer': logOffers = logOffers.filter((x: any) => x.id !== args.id); return null
+    case 'work_log_achievements': return logAchievements
+    case 'snooze_work_log_gap': logAchievements = { ...logAchievements, gap: null }; return null
+    case 'get_friday_prompt': return fridayPrompt
+    case 'set_friday_prompt': fridayPrompt = args.prompt; return null
+    case 'friday_opens_log': return false
     case 'priority_levels': return { revision: 0, levels: [{id:'low',label:'Low'},{id:'normal',label:'Normal'},{id:'high',label:'High'},{id:'veryHigh',label:'Very high'},{id:'extremelyHigh',label:'Extremely high'}] }
     case 'suggest_priority': return null
     case 'set_importance': return null
@@ -200,6 +231,8 @@ await import('../src/main.ts')
 const { app } = await import('../src/lib/state.svelte.ts')
 await new Promise((r) => setTimeout(r, 300))
 if (p.get('view')) app.view = p.get('view') as any
+if (p.get('logtab')) app.logTab = p.get('logtab') as any
+if (p.get('unlock')) app.unlocked = 'Milestone reached: 10 cancellation slots filled'
 if (p.get('work')) {app.view='lists';app.clinicTab='work'}
 if (p.get('workedit')) app.editing={task:structuredClone(workJobs.find(t=>t.workflow.type===p.get('workedit'))!) as any,isNew:false}
 if (p.get('clinic')) {

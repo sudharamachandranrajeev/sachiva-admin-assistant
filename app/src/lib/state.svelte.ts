@@ -2,6 +2,7 @@
 
 import { defaultPriorities } from './importance'
 import { api, message, type AppStatus, type Counter, type Dashboard, type FocusSession, type Task } from './api'
+import { freshMilestones, unlockText } from './workLog'
 
 export type View = 'dashboard' | 'tasks' | 'worklog' | 'lists' | 'reports' | 'settings'
 
@@ -25,9 +26,16 @@ class AppState {
   capturing = $state(false)
   importingCalendar = $state(false)
   toast = $state<Toast | null>(null)
+  /** A quiet note when a work-log milestone is reached. */
+  unlocked = $state<string | null>(null)
+  /** The Work log page's tab. */
+  logTab = $state<'log' | 'achievements'>('log')
   /** Bumped on every change so lists that fetch their own data reload. */
   version = $state(0)
   #timer: ReturnType<typeof setTimeout> | undefined
+  #unlockTimer: ReturnType<typeof setTimeout> | undefined
+  /** Milestone ids seen so far; null until the first look. */
+  #milestones: Set<string> | null = null
 
   async loadStatus() {
     this.status = await api.status()
@@ -40,6 +48,24 @@ class AppState {
       this.version++
     } catch (e) {
       this.say(message(e), { error: true })
+    }
+    void this.checkMilestones()
+  }
+
+  /** Note any milestone reached since the last look. Never announces the
+   *  ones already there when the app opens. */
+  async checkMilestones() {
+    try {
+      const list = (await api.workLogAchievements()).unlocked
+      const text = unlockText(freshMilestones(this.#milestones, list))
+      this.#milestones = new Set(list.map((m) => m.id))
+      if (text) {
+        clearTimeout(this.#unlockTimer)
+        this.unlocked = text
+        this.#unlockTimer = setTimeout(() => (this.unlocked = null), 7000)
+      }
+    } catch {
+      // Not worth a message: the Achievements tab shows any error.
     }
   }
 

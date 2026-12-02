@@ -14,6 +14,7 @@
   import { message, type Finding, type LogChoice } from './api'
   import { app } from './state.svelte'
   import { amount } from './workLog'
+  import { prefs } from './prefs.svelte'
 
   /** On the Dashboard: show how many "Add to log?" suggestions wait. */
   let { showOffers = false }: { showOffers?: boolean } = $props()
@@ -27,6 +28,12 @@
   let busy = $state(false)
   let input: HTMLInputElement
   let offers = $state(0)
+
+  /** Put the cursor in the box and bring it into view. */
+  export function focus() {
+    input?.focus({ preventScroll: true })
+    input?.scrollIntoView({ block: 'center', behavior: prefs.reduced ? 'auto' : 'smooth' })
+  }
 
   $effect(() => {
     if (!showOffers) return

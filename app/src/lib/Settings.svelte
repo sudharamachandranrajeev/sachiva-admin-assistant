@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { getVersion } from '@tauri-apps/api/app'
-  import { api, message, type AlarmAccess, type Page, type ReminderSettings } from './api'
+  import { api, message, type AlarmAccess, type FridayPrompt, type Page, type ReminderSettings } from './api'
+  import { fullTime } from './workLog'
   import { app, recentErrors } from './state.svelte'
   import { prefs } from './prefs.svelte'
   import ThemeControls from './ThemeControls.svelte'
@@ -15,6 +16,7 @@
   let s = $state<ReminderSettings | null>(null)
   let saved = $state<ReminderSettings | null>(null)
   let autostart = $state<boolean | null>(null)
+  let friday = $state<FridayPrompt | null>(null)
   let key = $state('')
   let version = $state('')
   let error = $state('')
@@ -31,6 +33,7 @@
     try {
       s = await api.settings()
       saved = $state.snapshot(s)
+      friday = await api.fridayPrompt()
       version = await getVersion()
       if (app.status?.platform !== 'android') autostart = await api.autostart()
     } catch (e) {
@@ -46,6 +49,18 @@
       await api.setSettings(out)
       saved = $state.snapshot(s)
       app.say('Reminder settings saved.')
+    } catch (e) {
+      app.say(message(e), { error: true })
+    }
+  }
+
+  // Off by default. Saved as soon as it changes.
+  async function saveFriday(next: FridayPrompt) {
+    const out = { on: next.on, at: fullTime(next.at) }
+    try {
+      await api.setFridayPrompt(out)
+      friday = out
+      app.say(out.on ? `Friday reminder on, at ${out.at.slice(0, 5)}.` : 'Friday reminder off.')
     } catch (e) {
       app.say(message(e), { error: true })
     }
@@ -163,6 +178,23 @@
     </div>
   </section>
 {/if}
+
+<section class="card">
+  <h2>Work log</h2>
+  <p class="muted">An optional reminder at the end of the week. It never adds anything to your log, and there is no email.</p>
+  {#if friday}
+    <label class="check-row">
+      <input type="checkbox" checked={friday.on} onchange={(e) => saveFriday({ ...friday!, on: e.currentTarget.checked })} />
+      Remind me on Fridays to log what I finished
+    </label>
+    <label class="field">
+      Time on Friday
+      <input type="time" value={friday.at.slice(0, 5)} disabled={!friday.on}
+        onchange={(e) => saveFriday({ ...friday!, at: e.currentTarget.value })} />
+      <span class="hint">Tapping it opens the Work log. It mentions any finished work waiting under Add to log?</span>
+    </label>
+  {/if}
+</section>
 
 <section class="card">
   <h2>Look</h2>

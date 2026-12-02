@@ -10,6 +10,7 @@
   import Plus from '@lucide/svelte/icons/plus'
   import Undo2 from '@lucide/svelte/icons/undo-2'
   import ShieldCheck from '@lucide/svelte/icons/shield-check'
+  import Award from '@lucide/svelte/icons/award'
   import { api, message, onChanged, type AlarmAccess } from './lib/api'
   import { app, type View } from './lib/state.svelte'
   import { prefs } from './lib/prefs.svelte'
@@ -55,6 +56,14 @@
     alarms = await api.alarmAccess().catch(() => null)
   }
 
+  // Opening Sachiva soon after the Friday prompt (by tapping it, say) goes
+  // to the Work log, once.
+  async function fridayPrompt() {
+    const st = app.status
+    if (!st?.unlocked || st.recoveryPending || !st.setupDone) return
+    if (await api.fridayOpensLog().catch(() => false)) app.view = 'worklog'
+  }
+
   $effect(() => prefs.apply())
 
   // Check for an update once per run, when the app is open and set up.
@@ -74,6 +83,7 @@
         if (app.status?.notice) app.say(app.status.notice, { error: true })
         await app.refresh()
         await checkAlarms()
+        await fridayPrompt()
         unlisten = await onChanged(() => app.refresh())
       } catch (e) {
         failed = message(e)
@@ -89,6 +99,7 @@
         now = new Date()
         app.refresh()
         checkAlarms()
+        fridayPrompt()
       }
     }
     document.addEventListener('visibilitychange', back)
@@ -192,6 +203,14 @@
   {#if app.managingPriorities}
     <PriorityManager />
   {/if}
+{/if}
+
+{#if app.unlocked}
+  <div class="unlock" class:raised={app.toast} role="status" transition:fly={{ y: 8, duration: prefs.ms(220) }}>
+    <Award size={16} aria-hidden="true" />
+    <button class="see" onclick={() => { app.view = 'worklog'; app.unlocked = null; app.logTab = 'achievements' }}>{app.unlocked}</button>
+    <button aria-label="Dismiss" onclick={() => (app.unlocked = null)}>×</button>
+  </div>
 {/if}
 
 {#if app.toast}
@@ -310,6 +329,43 @@
     z-index: 10;
     max-width: calc(100vw - 32px);
   }
+  .unlock {
+    position: fixed;
+    left: 50%;
+    bottom: 24px;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px 8px 14px;
+    width: max-content;
+    max-width: calc(100vw - 32px);
+    border-radius: 12px;
+    background: var(--panel);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-left: 4px solid var(--accent);
+    box-shadow: var(--shadow);
+    font-size: 14px;
+    z-index: 10;
+  }
+  .unlock.raised {
+    bottom: 84px;
+  }
+  .unlock :global(svg) {
+    color: var(--accent);
+    flex: none;
+  }
+  .unlock button {
+    color: inherit;
+    min-height: 32px;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .unlock .see {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
   .toast.error {
     background: var(--urgent);
     color: #fff;
@@ -372,8 +428,12 @@
       font-weight: 300;
       padding: 0;
     }
-    .toast {
+    .toast,
+    .unlock {
       bottom: calc(90px + env(safe-area-inset-bottom));
+    }
+    .unlock.raised {
+      bottom: calc(150px + env(safe-area-inset-bottom));
     }
   }
 </style>
