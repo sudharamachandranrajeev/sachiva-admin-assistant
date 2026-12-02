@@ -2,7 +2,8 @@
   import { onMount } from 'svelte'
   import { api, message, type Replaced, type SyncDevices, type SyncStatus } from './api'
   import { app } from './state.svelte'
-  import { checkedText, deviceSeen, replacedCount, replacedFrom, replacedName, syncLine } from './sync'
+  import AddDevice from './AddDevice.svelte'
+  import { TAILSCALE_HELP, checkedText, deviceSeen, replacedCount, replacedFrom, replacedName, syncLine } from './sync'
 
   // Settings > Sync: a Brahma account keeps every Sachiva record the same
   // on all your devices, end to end encrypted, and the shared work log up
@@ -59,13 +60,35 @@
     api.syncReplaced().then((r) => (replaced = r), () => (replaced = []))
   })
 
-  // While the other device is asked to approve, look every few seconds.
+  // While the other device is asked to allow this one, look every 2 seconds.
   $effect(() => {
     if (!status?.joinCode) return
-    const h = setInterval(() => {
-      api.syncJoinCheck().then((s) => (status = s)).catch((e) => (error = message(e)))
-    }, 3000)
+    const h = setInterval(async () => {
+      try {
+        const s = await api.syncJoinCheck()
+        if (s.signedIn && !s.needsChoice) app.say('This device now syncs with your account.')
+        status = s
+      } catch (e) {
+        // Denied, or the code ran out: say why and stop waiting.
+        error = message(e)
+        status = await api.syncStatus().catch(() => status)
+      }
+    }, 2000)
     return () => clearInterval(h)
+  })
+
+  // A sachiva://pair link the system opened Sachiva with (a phone's camera).
+  $effect(() => {
+    const opened = app.pairLink
+    if (!opened || !status || busy) return
+    app.pairLink = null
+    if (status.signedIn || status.needsRecovery) {
+      error = `This device already syncs as ${status.email ?? 'your account'}. To add another device, scan the code with that device instead.`
+      return
+    }
+    how = 'link'
+    link = opened
+    useLink()
   })
 
   async function run(f: () => Promise<void>) {
@@ -207,6 +230,7 @@
       <button class="btn" disabled={busy} onclick={signOut}>Sign out</button>
     </div>
     {#if checked}<p class="hint" role="status">{checked}</p>{/if}
+    {#if !status.needsChoice}<AddDevice onadded={loadDevices} />{/if}
 
     <div class="box">
       <b>Devices</b>
@@ -252,9 +276,11 @@
     </div>
   {:else if status.joinCode}
     <div class="box">
-      <b>Approve this device on your other one</b>
-      <p class="hint">Check that the other device shows this code, then approve it there. Sachiva signs in by itself.</p>
-      <code class="code">{status.joinCode}</code>
+      <b>Join from another device</b>
+      <p class="hint">Check that the other device shows this code, then allow it there. Sachiva signs in by itself.</p>
+      <code class="code" aria-label="Code {status.joinCode.split('').join(' ')}">{status.joinCode}</code>
+      <p class="hint" role="status">Waiting for your other device to allow…</p>
+      <p class="hint">{TAILSCALE_HELP}</p>
       <div class="row"><button class="btn" disabled={busy} onclick={cancelJoin}>Cancel</button></div>
     </div>
   {:else}
@@ -274,10 +300,12 @@
     {:else}
       <div class="box">
         <p class="hint">
-          On a device that is already signed in, open its Brahma pairing link (or the link inside its QR code) and paste
-          it here. That device then approves this one; no password is typed here.
+          On a device that already syncs, open Settings › Sync › Add a device. On a phone, point the camera app at its code:
+          Sachiva opens by itself. On a computer, copy its link and paste it here. That device then allows this one; no
+          password is typed here.
         </p>
-        <input bind:value={link} placeholder="Pairing link" autocomplete="off" />
+        <input bind:value={link} placeholder="sachiva://pair?…" autocomplete="off" />
+        <p class="hint">{TAILSCALE_HELP}</p>
         <div class="row"><button class="btn p" disabled={busy || !link.trim()} onclick={useLink}>Continue</button></div>
       </div>
     {/if}

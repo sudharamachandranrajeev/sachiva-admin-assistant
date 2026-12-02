@@ -11,7 +11,7 @@
   import Undo2 from '@lucide/svelte/icons/undo-2'
   import ShieldCheck from '@lucide/svelte/icons/shield-check'
   import Award from '@lucide/svelte/icons/award'
-  import { api, message, onChanged, onSynced, type AlarmAccess } from './lib/api'
+  import { api, message, onChanged, onPairLink, onSynced, type AlarmAccess } from './lib/api'
   import SyncLine from './lib/SyncLine.svelte'
   import { syncBadge } from './lib/sync'
   import { app, type View } from './lib/state.svelte'
@@ -84,6 +84,21 @@
     if (checkedUpdates || !st?.unlocked || st.recoveryPending || !st.setupDone) return
     checkedUpdates = true
     updates.startup()
+  })
+
+  // A sachiva://pair link the system opened Sachiva with: Settings › Sync joins with it.
+  onMount(() => {
+    let stop: (() => void) | undefined
+    const take = async () => {
+      const o = await api.syncOpenedLink().catch(() => null)
+      if (o?.link) {
+        app.pairLink = o.link
+        app.view = 'settings'
+      } else if (o?.error) app.say(o.error, { error: true })
+    }
+    void take()
+    onPairLink(take).then((u) => (stop = u))
+    return () => stop?.()
   })
 
   onMount(() => {

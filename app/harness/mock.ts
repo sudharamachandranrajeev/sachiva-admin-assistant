@@ -12,8 +12,14 @@
 // polished suggestion beside the story), aiask (questions on a log entry),
 // aisent (Settings, What was sent, shown), shared (Work log Share: a folder
 // chosen, kept up to date), synced (Settings Sync: signed in), syncjoin
-// (Sync: waiting for the other device to approve).
+// (Sync: waiting for the other device to approve), adddevice (with synced:
+// Add a device opened; showing, or asked for Let this device in?).
 import { mockIPC } from '@tauri-apps/api/mocks'
+
+// Add a device: a stand-in QR code (three finder squares), never a real link.
+const fakeQr = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29"><rect width="29" height="29" fill="#fff"/>' +
+  [[4, 4], [18, 4], [4, 18]].map(([x, y]) => `<path d="M${x} ${y}h7v7h-7z M${x + 2} ${y + 2}h3v3h-3z" fill="#000" fill-rule="evenodd"/>`).join('') + '</svg>'
+const addDevice = (step: object) => ({ link: 'sachiva://pair?s=https%3A%2F%2Fsync.example.org&p=demo00000000000&k=demo', qr: fakeQr, secondsLeft: 590, ...step })
 import demo from './demo.json'
 
 const p = new URLSearchParams(location.hash.slice(1))
@@ -381,6 +387,11 @@ mockIPC((cmd, args: any) => {
     case 'sync_cancel_join': syncStatus = { ...syncStatus, joinCode: null }; return null
     case 'sync_now': syncStatus = { ...syncStatus, lastSync: '2026-11-04T16:07:00Z' }; return syncStatus
     case 'sync_sign_out': syncStatus = signedOut; return syncStatus
+    case 'sync_add_device': return addDevice(p.get('adddevice') === 'asked' ? { step: 'asked', name: '“Pixel 8” (Android)', code: '482 913' } : { step: 'showing' })
+    case 'sync_add_device_check': return addDevice(p.get('adddevice') === 'asked' ? { step: 'asked', name: '“Pixel 8” (Android)', code: '482 913' } : { step: 'showing' })
+    case 'sync_add_device_answer': return addDevice(args.allow ? { step: 'finishing', name: '“Pixel 8” (Android)' } : { step: 'ended', message: 'Denied. Nothing was sent to that device.' })
+    case 'sync_add_device_close': return null
+    case 'sync_opened_link': return { link: null, error: null }
     case 'plugin:event|listen': return 1
     default: return null
   }
@@ -391,6 +402,10 @@ const { app } = await import('../src/lib/state.svelte.ts')
 await new Promise((r) => setTimeout(r, 300))
 if (p.get('view')) app.view = p.get('view') as any
 if (p.get('logtab')) app.logTab = p.get('logtab') as any
+if (p.get('adddevice')) {
+  await new Promise((r) => setTimeout(r, 400))
+  ;[...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Add a device')?.click()
+}
 if (p.get('story')) app.openStory = stories[0].id
 if (p.get('storyheld')) {
   await new Promise((r) => setTimeout(r, 300))

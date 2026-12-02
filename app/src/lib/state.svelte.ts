@@ -25,6 +25,8 @@ class AppState {
   priorityConfig = $state(structuredClone(defaultPriorities))
   managingPriorities = $state(false)
   view = $state<View>('dashboard')
+  /** A sachiva://pair link the system opened Sachiva with: Settings › Sync joins with it. */
+  pairLink = $state<string | null>(null)
   clinicTab = $state<'figures' | 'refill' | 'work'>('figures')
   editing = $state<{ task: Task; isNew: boolean } | null>(null)
   capturing = $state(false)

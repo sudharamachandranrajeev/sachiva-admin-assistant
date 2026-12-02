@@ -461,6 +461,29 @@ export interface SyncDevices {
   error: string | null
 }
 
+/** Add a device: where the offer stands. */
+export type PairStep =
+  | { step: 'showing' }
+  | { step: 'asked'; name: string; code: string }
+  | { step: 'finishing'; name: string }
+  | { step: 'done'; name: string }
+  | { step: 'ended'; message: string }
+
+/** Add a device on a signed-in device: the code to show and where it stands. */
+export type AddDevice = PairStep & {
+  /** The pairing link, for Copy link. */
+  link: string
+  /** The link as an SVG QR code, made on the Rust side. */
+  qr: string
+  secondsLeft: number
+}
+
+/** A pairing link the system opened Sachiva with, or why it was not one. */
+export interface OpenedLink {
+  link: string | null
+  error: string | null
+}
+
 /** What Check connection found. */
 export interface SyncChecked {
   ok: boolean
@@ -789,6 +812,13 @@ export const api = {
   syncRenameDevice: (name: string) => invoke<SyncStatus>('sync_rename_device', { name }),
   /** Android: false when Tailscale is not installed. */
   syncOpenTailscale: () => invoke<boolean>('sync_open_tailscale'),
+  /** Add a device: a new code (any earlier one is withdrawn). */
+  syncAddDevice: () => invoke<AddDevice>('sync_add_device'),
+  syncAddDeviceCheck: () => invoke<AddDevice>('sync_add_device_check'),
+  syncAddDeviceAnswer: (allow: boolean) => invoke<AddDevice>('sync_add_device_answer', { allow }),
+  syncAddDeviceClose: () => invoke<null>('sync_add_device_close'),
+  /** The sachiva://pair link the system opened Sachiva with, once. */
+  syncOpenedLink: () => invoke<OpenedLink>('sync_opened_link'),
   /** The id this device's focus sessions carry. */
   thisDevice: () => invoke<string>('this_device'),
   fridayPrompt: () => invoke<FridayPrompt>('get_friday_prompt'),
@@ -867,6 +897,11 @@ export function onChanged(f: () => void): Promise<UnlistenFn> {
 /** A background sync finished (or failed). */
 export function onSynced(f: () => void): Promise<UnlistenFn> {
   return listen('sync', f)
+}
+
+/** The system opened Sachiva with a pairing link: take it with syncOpenedLink. */
+export function onPairLink(f: () => void): Promise<UnlistenFn> {
+  return listen('pair-link', f)
 }
 
 /** Commands reject with a plain-language string; anything else becomes one. */

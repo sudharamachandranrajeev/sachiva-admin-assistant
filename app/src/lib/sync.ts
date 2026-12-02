@@ -81,3 +81,23 @@ export function replacedCount(n: number): string {
   if (n <= 0) return ''
   return `${n} ${n === 1 ? 'change' : 'changes'} replaced on another device`
 }
+
+/** "9:41", "0:05": minutes and seconds left on a pairing code. */
+export function countdown(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds))
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+
+/** Seconds left until `deadline` (ms since 1970), never below zero. */
+export function secondsLeft(deadline: number, now: number = Date.now()): number {
+  return Math.max(0, Math.ceil((deadline - now) / 1000))
+}
+
+/** "Expires in 9:41"; "Expired" at zero. */
+export function expiresText(seconds: number): string {
+  return seconds > 0 ? `Expires in ${countdown(seconds)}` : 'Expired'
+}
+
+/** Shown on the join and Add a device screens. */
+export const TAILSCALE_HELP =
+  'If your sync server is on Tailscale, every device needs Tailscale turned on and signed in to the same Tailscale account.'

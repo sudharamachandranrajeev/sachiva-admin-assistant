@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ago, checkedText, deviceSeen, replacedCount, replacedFrom, replacedName, syncBadge, syncLine } from './sync.ts'
+import { TAILSCALE_HELP, ago, checkedText, countdown, deviceSeen, expiresText, replacedCount, replacedFrom, replacedName, secondsLeft, syncBadge, syncLine } from './sync.ts'
 import { shownPriorityId } from './importance.ts'
 
 const now = new Date('2026-11-30T09:00:00Z')
@@ -73,4 +73,21 @@ test('a priority level another device removed shows as the default', () => {
   assert.equal(shownPriorityId(task('0193e4a0-gone'), levels), 'high')
   assert.equal(shownPriorityId(task('0193e4a0-gone', 'extremelyHigh'), levels), 'normal')
   assert.equal(shownPriorityId(task('low'), levels), 'low')
+})
+
+test('the pairing countdown reads as minutes and seconds', () => {
+  assert.equal(countdown(590), '9:50')
+  assert.equal(countdown(600), '10:00')
+  assert.equal(countdown(65), '1:05')
+  assert.equal(countdown(5), '0:05')
+  assert.equal(countdown(0), '0:00')
+  assert.equal(countdown(-3), '0:00')
+  assert.equal(countdown(59.9), '0:59')
+  const t0 = Date.parse('2026-12-02T09:00:00Z')
+  assert.equal(secondsLeft(t0 + 590_000, t0), 590)
+  assert.equal(secondsLeft(t0 + 1_500, t0), 2, 'part of a second still counts')
+  assert.equal(secondsLeft(t0 - 1_000, t0), 0)
+  assert.equal(expiresText(590), 'Expires in 9:50')
+  assert.equal(expiresText(0), 'Expired')
+  assert.match(TAILSCALE_HELP, /same Tailscale account/)
 })
