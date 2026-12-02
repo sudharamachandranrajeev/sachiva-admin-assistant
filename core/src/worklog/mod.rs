@@ -14,6 +14,7 @@ pub mod harvest;
 mod lexicon;
 mod reader;
 pub mod review;
+pub mod share;
 pub mod star;
 pub mod talk;
 pub mod totals;
