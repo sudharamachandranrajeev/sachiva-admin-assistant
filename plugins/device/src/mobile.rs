@@ -45,6 +45,20 @@ impl<R: Runtime> Device<R> {
         Ok(KeyStorage::AndroidKeystore)
     }
 
+    /// Android has no keyring here: the app keeps sync secrets encrypted
+    /// with the database key, which the Android Keystore protects.
+    pub fn secret(&self, _name: &str) -> Result<Option<String>> {
+        Err(Error::NoKeyring)
+    }
+
+    pub fn set_secret(&self, _name: &str, _value: &str) -> Result<()> {
+        Err(Error::NoKeyring)
+    }
+
+    pub fn clear_secret(&self, _name: &str) -> Result<()> {
+        Err(Error::NoKeyring)
+    }
+
     pub fn alarm_access(&self) -> Result<AlarmAccess> {
         Ok(self.0.run_mobile_plugin("alarmAccess", ())?)
     }

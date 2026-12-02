@@ -8,6 +8,11 @@ pub enum Error {
     KeyDamaged,
     #[error("could not keep the database key safe: {0}")]
     Store(String),
+    /// No OS keyring on this device: the caller keeps the secret another way.
+    #[error("no keyring on this device")]
+    NoKeyring,
+    #[error("the keyring refused: {0}")]
+    Keyring(String),
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[cfg(mobile)]

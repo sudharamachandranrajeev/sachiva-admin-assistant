@@ -9,6 +9,8 @@ mod clinic;
 mod data;
 mod focus;
 mod review;
+mod share;
+mod sync;
 mod targets;
 mod update;
 mod work;
@@ -399,6 +401,7 @@ fn open_battery_settings(app: AppHandle) -> CommandResult<()> {
 /// Data changed: tell the UI and plan reminders again.
 fn changed(app: &AppHandle) {
     let _ = app.emit("changed", ());
+    share::poke(app);
     #[cfg(mobile)]
     schedule_alarms(app);
 }
@@ -622,6 +625,7 @@ pub fn run() {
             }
             let tz = TimeZone::try_system().unwrap_or(TimeZone::UTC);
             app.manage(ai::AiState::default());
+            app.manage(sync::Sync::default());
             app.manage(App {
                 inner: Mutex::new(Inner { store: None, key: None, key_storage: None, problem: None, notice: None }),
                 dir,
@@ -629,6 +633,9 @@ pub fn run() {
             });
             let handle = app.handle().clone();
             app.state::<App>().unlock(&handle);
+            // Refreshes the shared work log now and after changes; idle
+            // until the user turns on the file or signs in to sync.
+            share::start(&handle);
             #[cfg(desktop)]
             {
                 use tauri_plugin_autostart::ManagerExt;
@@ -719,6 +726,19 @@ pub fn run() {
             ai::ai_sent_log,
             ai::clear_ai_sent_log,
             ai::accept_work_log_polish,
+            share::share_status,
+            share::share_pick_folder,
+            share::share_write_now,
+            share::share_keep_up_to_date,
+            share::share_save_copy,
+            sync::sync_status,
+            sync::sync_sign_in,
+            sync::sync_recovery,
+            sync::sync_link,
+            sync::sync_join_check,
+            sync::sync_cancel_join,
+            sync::sync_now,
+            sync::sync_sign_out,
             done_tasks,
             new_task,
             save_task,

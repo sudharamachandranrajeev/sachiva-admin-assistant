@@ -3981,6 +3981,9 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 name = "sachiva"
 version = "0.5.0"
 dependencies = [
+ "brahma-sync",
+ "reqwest",
+ "rustls",
  "sachiva-core",
  "sachiva-export",
  "serde",
@@ -3996,6 +3999,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "time",
+ "webpki-root-certs",
 ]
 
 [[package]]
