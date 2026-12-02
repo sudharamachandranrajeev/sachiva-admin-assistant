@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { amount, dayLabel, doneText, emptyFilter, filtering, isoDay, parseAmount, recentMonths, summaryParts, sureness, tallyText, toggle } from './workLog.ts'
+import { amount, dayLabel, doneText, emptyFilter, filtering, freshMilestones, fullTime, gapFilter, isoDay, parseAmount, progressPercent, recentMonths, summaryParts, sureness, tallyText, toggle, unlockText } from './workLog.ts'
 
 test('done: prefix routes quick capture to the work log', () => {
   assert.equal(doneText('done: filled 3 slots'), 'filled 3 slots')
@@ -83,4 +83,28 @@ test('month choices and filters', () => {
   assert.equal(filtering({ ...f, archived: true }), false, 'showing archived is not a filter')
   assert.equal(filtering({ ...f, text: '  ' }), false)
   assert.equal(filtering({ ...f, ksf: 'g5' }), true)
+})
+
+const ms = (id, title = id) => ({ id, title, kind: 'amount', activity: null, unit: null, competency: null, month: null,
+  day: '2026-11-04', entryId: 'e', entryText: 't', unlockedAt: '2026-11-04T09:00:00Z' })
+test('only milestones new since the last look are announced', () => {
+  const list = [ms('a'), ms('b')]
+  assert.deepEqual(freshMilestones(null, list), [], 'the first look announces nothing')
+  assert.deepEqual(freshMilestones(new Set(['a', 'b']), list), [])
+  assert.deepEqual(freshMilestones(new Set(['a']), list).map((m) => m.id), ['b'])
+  assert.equal(unlockText([]), null)
+  assert.equal(unlockText([ms('x', '50 cancellation slots filled')]), 'Milestone reached: 50 cancellation slots filled')
+  assert.equal(unlockText([ms('x', 'First time logged: Chasing'), ms('y'), ms('z')]), '3 milestones reached: First time logged: Chasing, and 2 more')
+})
+
+test('progress, gap filters and the Friday time', () => {
+  assert.equal(progressPercent({ have: 38, need: 50 }), 76)
+  assert.equal(progressPercent({ have: 60, need: 50 }), 100)
+  assert.equal(progressPercent({ have: 3, need: 0 }), 0)
+  assert.deepEqual(gapFilter({ competency: 'supporting', ksf: null }), { ...emptyFilter(), competency: 'supporting' })
+  assert.deepEqual(gapFilter({ competency: null, ksf: 'core2' }), { ...emptyFilter(), ksf: 'core2' })
+  assert.equal(fullTime('16:00'), '16:00:00')
+  assert.equal(fullTime('09:30:15'), '09:30:15')
+  assert.equal(fullTime(''), '16:00:00')
+  assert.equal(fullTime('25:00'), '16:00:00')
 })

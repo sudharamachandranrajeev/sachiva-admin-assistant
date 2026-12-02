@@ -164,6 +164,30 @@ export interface LogSource { kind: LogSourceKind; id: string; items: string[] }
 /** "Add to log?": finished work Sachiva already knows about. */
 export interface LogOffer { id: string; kind: LogSourceKind; day: string; at: string; text: string; items: string[]; reading: Reading }
 
+export type MilestoneKind = 'amount' | 'times' | 'bestMonth' | 'firstActivity' | 'firstCompetency' | 'allCompetencies' | 'aboveLimit'
+/** A milestone reached: saved once, never taken away. */
+export interface Milestone {
+  id: string
+  kind: MilestoneKind
+  title: string
+  activity: string | null
+  unit: string | null
+  competency: string | null
+  month: string | null
+  /** The day of the entry that reached it. */
+  day: string
+  entryId: string
+  entryText: string
+  unlockedAt: string
+}
+/** "38 of 50 cancellation slots filled". */
+export interface MilestoneProgress { id: string; text: string; have: number; need: number }
+/** A skill or KSF dimension with nothing logged in 90 days. */
+export interface LogGap { id: string; competency: string | null; ksf: string | null; since: string | null; text: string }
+export interface Achievements { unlocked: Milestone[]; nextUp: MilestoneProgress[]; gap: LogGap | null }
+/** The optional Friday prompt. `at` is "16:00:00". */
+export interface FridayPrompt { on: boolean; at: string }
+
 export interface Trashed {
   task: Task
   deletedAt: string
@@ -462,6 +486,11 @@ export const api = {
   workLogOffers: () => invoke<LogOffer[]>('work_log_offers'),
   addWorkLogOffer: (id: string, choice: LogChoice = 'check') => invoke<LogResult>('add_work_log_offer', { id, choice }),
   dismissWorkLogOffer: (id: string) => invoke<null>('dismiss_work_log_offer', { id }),
+  workLogAchievements: () => invoke<Achievements>('work_log_achievements'),
+  snoozeWorkLogGap: (id: string) => invoke<null>('snooze_work_log_gap', { id }),
+  fridayPrompt: () => invoke<FridayPrompt>('get_friday_prompt'),
+  setFridayPrompt: (prompt: FridayPrompt) => invoke<null>('set_friday_prompt', { prompt }),
+  fridayOpensLog: () => invoke<boolean>('friday_opens_log'),
   doneTasks: () => invoke<Task[]>('done_tasks'),
   newTask: (title: string) => invoke<Task>('new_task', { title }),
   saveTask: (task: Task) => invoke<Task>('save_task', { task }),

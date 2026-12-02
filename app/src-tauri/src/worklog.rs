@@ -5,7 +5,8 @@
 use crate::{App, CommandResult, changed};
 use sachiva_core::checker::Finding;
 use sachiva_core::jiff::Timestamp;
-use sachiva_core::worklog::{self, Catalogue, Choice, Entry, Filter, Offer, Totals, Week};
+use sachiva_core::worklog::friday::{self, Friday};
+use sachiva_core::worklog::{self, Achievements, Catalogue, Choice, Entry, Filter, Offer, Totals, Week};
 use serde::Serialize;
 use tauri::{AppHandle, State};
 
@@ -126,4 +127,54 @@ pub fn dismiss_work_log_offer(app: AppHandle, state: State<App>, id: String) -> 
     state.with(|s| s.dismiss_work_log_offer(&id, &state.tz, Timestamp::now()))?;
     changed(&app);
     Ok(())
+}
+
+/// Milestones reached, the nearest still to come, and at most one gap.
+#[tauri::command]
+pub fn work_log_achievements(state: State<App>) -> CommandResult<Achievements> {
+    state.with(|s| s.work_log_achievements(&state.tz, Timestamp::now()))
+}
+
+/// Hide the gap suggestion for 30 days.
+#[tauri::command]
+pub fn snooze_work_log_gap(app: AppHandle, state: State<App>, id: String) -> CommandResult<()> {
+    state.with(|s| s.snooze_work_log_gap(&id, &state.tz, Timestamp::now()))?;
+    changed(&app);
+    Ok(())
+}
+
+pub fn friday_prompt(state: &App) -> Friday {
+    state.with(|s| s.get(friday::KEY)).ok().flatten().unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn get_friday_prompt(state: State<App>) -> Friday {
+    friday_prompt(&state)
+}
+
+#[tauri::command]
+pub fn set_friday_prompt(app: AppHandle, state: State<App>, prompt: Friday) -> CommandResult<()> {
+    state.with(|s| s.set(friday::KEY, &prompt))?;
+    changed(&app);
+    Ok(())
+}
+
+/// Opening Sachiva soon after a Friday prompt goes to the Work log, once.
+#[tauri::command]
+pub fn friday_opens_log(state: State<App>) -> CommandResult<bool> {
+    let now = Timestamp::now();
+    let taken: Option<Timestamp> = state.with(|s| s.get(friday::TAKEN_KEY))?;
+    match friday_prompt(&state).opens_log(now, taken, &state.tz) {
+        Some(prompt) => {
+            state.with(|s| s.set(friday::TAKEN_KEY, &prompt))?;
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
+/// The Friday prompt's words, with the number of "Add to log?" suggestions.
+pub fn friday_message(state: &App) -> (String, String) {
+    let offers = state.with(|s| s.work_log_offers(&state.tz, Timestamp::now())).map(|o| o.len()).unwrap_or(0);
+    friday::message(offers)
 }

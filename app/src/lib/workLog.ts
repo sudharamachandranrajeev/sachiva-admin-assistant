@@ -1,6 +1,6 @@
 // Helpers for the work log: the "done:" prefix, how a reading's amount is
 // shown, and reading an amount the user types back in.
-import type { LogFilter, Reading, Tally } from './api'
+import type { LogFilter, LogGap, Milestone, MilestoneProgress, Reading, Tally } from './api'
 
 /** Largest number an amount may hold; matches core's MAX_QUANTITY. */
 export const MAX_AMOUNT = 1_000_000_000
@@ -135,4 +135,37 @@ export function emptyFilter(): LogFilter {
 /** Whether any search or filter is set (showing archived is not a filter). */
 export function filtering(f: LogFilter): boolean {
   return Boolean(f.text.trim() || f.activity || f.competency || f.ksf || f.month)
+}
+
+/** Milestones in `list` that were not in `known`. The first look (`known`
+ *  null) finds none, so opening the app never announces old milestones. */
+export function freshMilestones(known: Set<string> | null, list: Milestone[]): Milestone[] {
+  return known ? list.filter((m) => !known.has(m.id)) : []
+}
+
+/** The quiet unlock note: "Milestone reached: 50 cancellation slots filled",
+ *  or "2 milestones reached: …, and 1 more". Null when there is none. */
+export function unlockText(fresh: Milestone[]): string | null {
+  if (!fresh.length) return null
+  if (fresh.length === 1) return `Milestone reached: ${fresh[0].title}`
+  const more = fresh.length - 1
+  return `${fresh.length} milestones reached: ${fresh[0].title}, and ${more} more`
+}
+
+/** How far along, 0 to 100, for the progress bar. */
+export function progressPercent(p: Pick<MilestoneProgress, 'have' | 'need'>): number {
+  if (!(p.need > 0)) return 0
+  return Math.max(0, Math.min(100, Math.round((p.have / p.need) * 100)))
+}
+
+/** The Work log filter a gap opens: its skill or KSF dimension. */
+export function gapFilter(gap: Pick<LogGap, 'competency' | 'ksf'>): LogFilter {
+  return { ...emptyFilter(), competency: gap.competency, ksf: gap.competency ? null : gap.ksf }
+}
+
+/** A time input's "16:00" as core reads it, "16:00:00". Bad input gives the
+ *  default, 16:00. */
+export function fullTime(hhmm: string): string {
+  const m = hhmm.trim().match(/^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/)
+  return m ? `${m[1]}:${m[2]}:${m[3] ?? '00'}` : '16:00:00'
 }

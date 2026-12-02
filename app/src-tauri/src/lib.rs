@@ -435,6 +435,11 @@ fn reminder_loop(app: AppHandle) {
                 let title = if r.urgent { format!("Urgent · {}", r.title) } else { r.title.clone() };
                 let _ = app.notification().builder().title(title).body(r.body).show();
             }
+            // The optional Friday prompt: nothing when it is off.
+            if !worklog::friday_prompt(&state).between(from, now, &state.tz).is_empty() {
+                let (title, body) = worklog::friday_message(&state);
+                let _ = app.notification().builder().title(title).body(body).show();
+            }
             let _ = state.with(|s| s.set("reminders.lastTick", &now));
             std::thread::sleep(std::time::Duration::from_secs(30));
         }
@@ -483,6 +488,24 @@ fn schedule_alarms(app: &AppHandle) {
             b = b.auto_cancel();
         }
         if b.show().is_ok() {
+            ids.push(id);
+        }
+    }
+    // The optional Friday prompt, planned up to a week ahead. Off means none.
+    if let Some(date) = worklog::friday_prompt(&state).next(now, &state.tz).and_then(at) {
+        let id = 998;
+        let (title, body) = worklog::friday_message(&state);
+        let shown = app
+            .notification()
+            .builder()
+            .id(id)
+            .title(title)
+            .body(body)
+            .channel_id("reminders")
+            .auto_cancel()
+            .schedule(Schedule::At { date, repeating: false, allow_while_idle: true })
+            .show();
+        if shown.is_ok() {
             ids.push(id);
         }
     }
@@ -666,6 +689,11 @@ pub fn run() {
             worklog::work_log_offers,
             worklog::add_work_log_offer,
             worklog::dismiss_work_log_offer,
+            worklog::work_log_achievements,
+            worklog::snooze_work_log_gap,
+            worklog::get_friday_prompt,
+            worklog::set_friday_prompt,
+            worklog::friday_opens_log,
             done_tasks,
             new_task,
             save_task,
