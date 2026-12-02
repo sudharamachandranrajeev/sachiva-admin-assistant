@@ -74,6 +74,9 @@ jobs:
       - name: Build installer
         working-directory: app
         shell: bash
+        env:
+          # Git Bash's own perl cannot configure OpenSSL; use Strawberry Perl.
+          OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
         run: npm run tauri build -- --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
       - uses: actions/upload-artifact@v4
         with:
