@@ -13,7 +13,10 @@
 // aisent (Settings, What was sent, shown), shared (Work log Share: a folder
 // chosen, kept up to date), synced (Settings Sync: signed in), syncjoin
 // (Sync: waiting for the other device to approve), adddevice (with synced:
-// Add a device opened; showing, or asked for Let this device in?).
+// Add a device opened; showing, or asked for Let this device in?), full
+// (with synced: three devices, two replaced changes, a booking clash and a
+// held record), outdated (with synced: the account asks for a newer
+// Sachiva).
 import { mockIPC } from '@tauri-apps/api/mocks'
 
 // Add a device: a stand-in QR code (three finder squares), never a real link.
@@ -254,10 +257,28 @@ const shared = Boolean(p.get('shared'))
 let shareStatus: any = { folder: shared ? '/home/user/Documents/Career' : null, fileName: 'sachiva-work-log.json',
   keepUpToDate: shared, lastWritten: shared ? '2026-11-04T16:05:00Z' : null, lastError: null,
   canUseFolder: (p.get('platform') ?? 'linux') !== 'android' }
-const signedOut = { signedIn: false, server: null, email: null, needsRecovery: false, joinCode: null, lastSync: null, lastError: null, pending: 0 }
+const signedOut = { signedIn: false, server: null, email: null, needsRecovery: false, joinCode: null, lastSync: null, lastError: null,
+  problem: null, pending: 0, held: 0, outdated: null, replaced: 0, clashes: 0, needsChoice: false, deviceName: 'Ward laptop' }
+const full = !!p.get('full')
 let syncStatus: any = p.get('synced')
-  ? { ...signedOut, signedIn: true, server: 'https://sync.example.org', email: 'you@example.org', lastSync: '2026-11-04T16:05:00Z' }
+  ? { ...signedOut, signedIn: true, server: 'https://sync.example.org', email: 'you@example.org', lastSync: new Date(Date.now() - 2 * 60_000).toISOString(),
+      ...(full ? { replaced: 2, clashes: 1, held: 1 } : {}), ...(p.get('outdated') ? { outdated: '0.7.0', pending: 3 } : {}) }
   : p.get('syncjoin') ? { ...signedOut, joinCode: '482 913' } : signedOut
+// Full sync (synthetic devices, references and jobs).
+const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
+const syncDevices = { reached: true, error: null, others: full ? 1 : 0, devices: [
+  { id: 'a1b2c3d4', name: 'Ward laptop', kind: 'Linux computer', lastSeen: ago(2), this: true },
+  ...(full ? [{ id: 'e5f6a7b8', name: 'Pixel 8', kind: 'Android phone', lastSeen: ago(14), this: false },
+    { id: '9c0d1e2f', name: 'Office desk', kind: 'Windows computer', lastSeen: ago(60 * 26), this: false }] : []) ] }
+let replacedList: any[] = full ? [
+  { table: 'sachiva_task', id: 'demo-1', stamp: 's1', kind: 'Job', title: 'Chase PO-0419', here: true, device: 'this device', at: ago(9), deleted: false, canRestore: true },
+  { table: 'sachiva_clinic_entry', id: 'demo-2', stamp: 's2', kind: 'Waiting reference', title: 'REF-B18', here: false, device: 'Pixel 8', at: ago(31), deleted: true, canRestore: true },
+] : []
+let clashList: any[] = full ? [{ id: 'clash-1', kind: 'sharedSlot', title: 'Booking clash: check before calling anyone',
+  slots: ['Clinic A · Mon 30 Nov, 11:00'],
+  bookings: ['REF-A17 in Clinic A · Mon 30 Nov, 11:00, booked on this device', 'REF-B18 in Clinic A · Mon 30 Nov, 11:00, booked on Pixel 8'],
+  options: [{ label: 'Keep REF-A17, return REF-B18 to waiting', keep: { slotId: 'slot-1', entryId: 'ref-a17' } },
+    { label: 'Keep REF-B18, return REF-A17 to waiting', keep: { slotId: 'slot-1', entryId: 'ref-b18' } }] }] : []
 let bands: any = p.get('bands') ? { myBand: 'Band 3', aimingFor: 'Band 4', nextBand: { core4: 'Leads a small change to how the clinic list is run.' } }
   : { myBand: '', aimingFor: '', nextBand: {} }
 const packOf = (from: string, to: string) => {
@@ -392,6 +413,12 @@ mockIPC((cmd, args: any) => {
     case 'sync_add_device_answer': return addDevice(args.allow ? { step: 'finishing', name: '“Pixel 8” (Android)' } : { step: 'ended', message: 'Denied. Nothing was sent to that device.' })
     case 'sync_add_device_close': return null
     case 'sync_opened_link': return { link: null, error: null }
+    case 'sync_devices': return syncDevices
+    case 'this_device': return 'a1b2c3d4'
+    case 'sync_replaced': return replacedList
+    case 'sync_restore_replaced': case 'sync_dismiss_replaced': replacedList = replacedList.filter((r) => r.stamp !== args.stamp); return null
+    case 'clinic_clashes': return clashList
+    case 'resolve_clinic_clash': clashList = []; return null
     case 'plugin:event|listen': return 1
     default: return null
   }
