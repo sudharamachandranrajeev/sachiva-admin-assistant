@@ -1,6 +1,6 @@
 // Helpers for the work log: the "done:" prefix, how a reading's amount is
 // shown, and reading an amount the user types back in.
-import type { LogFilter, LogGap, Milestone, MilestoneProgress, Reading, Tally, WorkLogEntry } from './api'
+import type { LogFilter, LogGap, Milestone, MilestoneProgress, Reading, Sentence, Story, StoryPart, Tally, WorkLogEntry } from './api'
 
 /** Largest number an amount may hold; matches core's MAX_QUANTITY. */
 export const MAX_AMOUNT = 1_000_000_000
@@ -192,4 +192,53 @@ export function onlyNotDone(e: Clauses, f: LogFilter): boolean {
   if (e.archived || !all.some((r) => r.negated)) return false
   const done = doneClauses(e)
   return matches(all, f) && !(done.length > 0 && matches(done, f))
+}
+
+export const STORY_PARTS: { id: StoryPart; label: string }[] = [
+  { id: 'situation', label: 'Situation' },
+  { id: 'task', label: 'Task' },
+  { id: 'action', label: 'Action' },
+  { id: 'result', label: 'Result' },
+]
+
+/** Where a checker finding is, in words: "title" gives "Title", "action.0"
+ *  "Action, sentence 1", "nextBand.ik1" "Note for IK1". */
+export function placeLabel(at: string): string {
+  const [head, rest] = at.split('.')
+  const part = STORY_PARTS.find((p) => p.id === head)
+  if (part) return rest != null ? `${part.label}, sentence ${Number(rest) + 1}` : part.label
+  if (head === 'title') return 'Title'
+  if (head === 'myBand') return 'My band'
+  if (head === 'aimingFor') return "Band I'm aiming for"
+  if (head === 'nextBand') return `Note for ${(rest ?? '').toUpperCase()}`
+  return at
+}
+
+/** Where a sentence came from, for the line under it. */
+export function sourceLabel(s: Pick<Sentence, 'entryId' | 'from'>, entries: Map<string, Pick<WorkLogEntry, 'day'>>): string {
+  const e = s.entryId ? entries.get(s.entryId) : undefined
+  const when = e ? dayLabel(e.day) : null
+  if (s.from === 'you') return when ? `Your words, for the entry on ${when}` : 'Your words'
+  if (!when) return 'From your work log'
+  return s.from === 'record' ? `From Sachiva's records, for the entry on ${when}` : `From your entry on ${when}`
+}
+
+/** The story as plain text, to copy into a form or notes. A part with
+ *  nothing in it says so rather than being left out. */
+export function storyText(s: Pick<Story, 'title' | StoryPart>): string {
+  const lines = [s.title]
+  for (const p of STORY_PARTS) {
+    const said = s[p.id].map((x) => x.text.trim()).filter(Boolean).join(' ')
+    lines.push('', `${p.label}: ${said || '(not written yet)'}`)
+  }
+  return lines.join('\n')
+}
+
+/** The pack's default window, the 12 months up to today. Matches core. */
+export function lastYear(today = new Date()): { from: string; to: string } {
+  // A year back, clamped to the month's end (29 Feb gives 28 Feb), then the next day.
+  const y = today.getFullYear() - 1
+  const last = new Date(y, today.getMonth() + 1, 0).getDate()
+  const from = new Date(y, today.getMonth(), Math.min(today.getDate(), last) + 1)
+  return { from: isoDay(from), to: isoDay(today) }
 }

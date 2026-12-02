@@ -29,7 +29,9 @@ class AppState {
   /** A quiet note when a work-log milestone is reached. */
   unlocked = $state<string | null>(null)
   /** The Work log page's tab. */
-  logTab = $state<'log' | 'achievements'>('log')
+  logTab = $state<'log' | 'achievements' | 'talk' | 'stories' | 'appraisal'>('log')
+  /** The STAR story open in the Stories tab. */
+  openStory = $state<string | null>(null)
   /** Bumped on every change so lists that fetch their own data reload. */
   version = $state(0)
   #timer: ReturnType<typeof setTimeout> | undefined

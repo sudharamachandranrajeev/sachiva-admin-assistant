@@ -126,3 +126,27 @@ test('work that did not happen is marked, not counted as evidence', async () => 
   assert.equal(doneClauses({ ...mixed, archived: true }).length, 0)
   assert.equal(onlyNotDone({ archived: false, reading: rd({ activity: 'booking' }) }, f({ activity: 'booking' })), false)
 })
+
+test('STAR helpers: where a finding is, where a sentence came from, and copy text', async () => {
+  const { placeLabel, sourceLabel, storyText, lastYear } = await import('./workLog.ts')
+  assert.equal(placeLabel('title'), 'Title')
+  assert.equal(placeLabel('action.0'), 'Action, sentence 1')
+  assert.equal(placeLabel('result.2'), 'Result, sentence 3')
+  assert.equal(placeLabel('myBand'), 'My band')
+  assert.equal(placeLabel('nextBand.ik1'), 'Note for IK1')
+  const today = new Date(2026, 10, 4)
+  const entries = new Map([['e1', { day: '2026-11-02' }]])
+  const dl = dayLabel('2026-11-02')
+  assert.equal(sourceLabel({ entryId: 'e1', from: 'entry' }, entries), `From your entry on ${dl}`)
+  assert.equal(sourceLabel({ entryId: 'e1', from: 'record' }, entries), `From Sachiva's records, for the entry on ${dl}`)
+  assert.equal(sourceLabel({ entryId: 'e1', from: 'you' }, entries), `Your words, for the entry on ${dl}`)
+  assert.equal(sourceLabel({ entryId: null, from: 'you' }, entries), 'Your words')
+  assert.equal(sourceLabel({ entryId: 'gone', from: 'entry' }, entries), 'From your work log')
+  const s = (text) => ({ text, entryId: 'e1', from: 'entry', we: false })
+  assert.equal(
+    storyText({ title: 'Slots', situation: [s('There were 16 slots.')], task: [], action: [s('I filled 14.'), s('I rang round.')], result: [s(' ')] }),
+    'Slots\n\nSituation: There were 16 slots.\n\nTask: (not written yet)\n\nAction: I filled 14. I rang round.\n\nResult: (not written yet)',
+  )
+  assert.deepEqual(lastYear(today), { from: '2025-11-05', to: '2026-11-04' })
+  assert.deepEqual(lastYear(new Date(2024, 1, 29)), { from: '2023-03-01', to: '2024-02-29' })
+})

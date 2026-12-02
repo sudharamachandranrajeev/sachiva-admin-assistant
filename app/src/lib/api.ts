@@ -185,6 +185,81 @@ export interface MilestoneProgress { id: string; text: string; have: number; nee
 /** A skill or KSF dimension with nothing logged in 90 days. */
 export interface LogGap { id: string; competency: string | null; ksf: string | null; since: string | null; text: string }
 export interface Achievements { unlocked: Milestone[]; nextUp: MilestoneProgress[]; gap: LogGap | null }
+/** One entry as evidence for a skill or KSF dimension, with why it ranks
+ *  where it does: an outcome, a number, how far the work reached. */
+export interface Evidence { entry: WorkLogEntry; outcome: boolean; number: boolean; scope: string | null; why: string[] }
+export interface TopicCount { id: string; label: string; entries: number }
+/** All 12 skills, and the KSF dimensions with evidence. Ids are
+ *  "competency:accuracy" or "ksf:ik1". */
+export interface Topics { competencies: TopicCount[]; ksf: TopicCount[] }
+export interface Talk {
+  id: string
+  label: string
+  evidence: Evidence[]
+  /** "Filled 180 cancellation slots in 2026". */
+  totals: string[]
+  milestones: Milestone[]
+  stories: Story[]
+}
+export type StoryPart = 'situation' | 'task' | 'action' | 'result'
+/** entry: the entry's words; record: Sachiva's job, list or target for it; you: typed by you. */
+export type SentenceFrom = 'entry' | 'record' | 'you'
+export interface Sentence { text: string; entryId: string | null; from: SentenceFrom; we: boolean }
+/** "missing:result" or "we:<entry id>". Worked out by core, never typed. */
+export interface StoryQuestion { id: string; part: StoryPart; entryId: string | null; text: string }
+export interface Story {
+  id: string
+  title: string
+  entryIds: string[]
+  situation: Sentence[]
+  task: Sentence[]
+  action: Sentence[]
+  result: Sentence[]
+  competencies: string[]
+  ksf: string[]
+  confirmed: boolean
+  questions: StoryQuestion[]
+  createdAt: string
+  updatedAt: string
+  revision: number
+}
+export type StoryAnswer = { kind: 'text'; text: string } | { kind: 'allMine' }
+/** A checker finding and where it is: "title", "action.0", "myBand". */
+export type Located = Finding & { at: string }
+/** Saved (value set) or held back by the checker (findings set). */
+export interface Checked<T> { value: T | null; findings: Located[] }
+export interface LogMonth {
+  key: string
+  label: string
+  entries: number
+  tallies: Tally[]
+  milestones: Milestone[]
+  competencies: TopicCount[]
+  ksf: TopicCount[]
+  top: Evidence[]
+}
+/** Your own words; no official band data comes with Sachiva. */
+export interface Bands { myBand: string; aimingFor: string; nextBand: Record<string, string> }
+export interface PackGroup {
+  id: string
+  label: string
+  evidence: Evidence[]
+  totals: string[]
+  stories: Story[]
+  milestones: Milestone[]
+  expects: string | null
+}
+export interface Pack {
+  from: string
+  to: string
+  myBand: string
+  aimingFor: string
+  entries: number
+  ksf: PackGroup[]
+  competencies: PackGroup[]
+}
+export type DocFormat = 'markdown' | 'docx' | 'pdf'
+export interface PackSaved { saved: boolean; masked: number }
 /** The optional Friday prompt. `at` is "16:00:00". */
 export interface FridayPrompt { on: boolean; at: string }
 
@@ -244,6 +319,7 @@ export interface BackupSummary {
   templates: number
   focusSessions: number
   workLogEntries: number
+  workLogStories?: number
   lastChange: string | null
 }
 
@@ -488,6 +564,21 @@ export const api = {
   dismissWorkLogOffer: (id: string) => invoke<null>('dismiss_work_log_offer', { id }),
   workLogAchievements: () => invoke<Achievements>('work_log_achievements'),
   snoozeWorkLogGap: (id: string) => invoke<null>('snooze_work_log_gap', { id }),
+  workLogTopics: () => invoke<Topics>('work_log_topics'),
+  workLogTalk: (topic: string) => invoke<Talk>('work_log_talk', { topic }),
+  workLogStories: () => invoke<Story[]>('work_log_stories'),
+  draftWorkLogStory: (entryIds: string[], choice: LogChoice = 'check') =>
+    invoke<Checked<Story>>('draft_work_log_story', { entryIds, choice }),
+  saveWorkLogStory: (story: Story, choice: LogChoice = 'check') => invoke<Checked<Story>>('save_work_log_story', { story, choice }),
+  answerWorkLogStory: (id: string, revision: number, question: string, answer: StoryAnswer, choice: LogChoice = 'check') =>
+    invoke<Checked<Story>>('answer_work_log_story', { id, revision, question, answer, choice }),
+  deleteWorkLogStory: (id: string, revision: number) => invoke<null>('delete_work_log_story', { id, revision }),
+  workLogMonths: () => invoke<LogMonth[]>('work_log_months'),
+  getWorkLogBands: () => invoke<Bands>('get_work_log_bands'),
+  setWorkLogBands: (bands: Bands, choice: LogChoice = 'check') => invoke<Checked<Bands>>('set_work_log_bands', { bands, choice }),
+  workLogPack: (from: string | null, to: string | null) => invoke<Pack>('work_log_pack', { from, to }),
+  exportAppraisalPack: (from: string | null, to: string | null, format: DocFormat) =>
+    invoke<PackSaved>('export_appraisal_pack', { from, to, format }),
   fridayPrompt: () => invoke<FridayPrompt>('get_friday_prompt'),
   setFridayPrompt: (prompt: FridayPrompt) => invoke<null>('set_friday_prompt', { prompt }),
   fridayOpensLog: () => invoke<boolean>('friday_opens_log'),
