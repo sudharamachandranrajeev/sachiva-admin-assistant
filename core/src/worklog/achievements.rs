@@ -195,6 +195,26 @@ struct Line {
     months: BTreeMap<i32, f64>,
 }
 
+/// Milestone ids in a steady order with numbers compared as numbers, so
+/// "…:10", "…:50", "…:100", "…:1000" sort by size and not as text.
+pub fn by_id(a: &Milestone, b: &Milestone) -> std::cmp::Ordering {
+    let (mut x, mut y) = (a.id.split(':'), b.id.split(':'));
+    loop {
+        let o = match (x.next(), y.next()) {
+            (None, None) => return std::cmp::Ordering::Equal,
+            (None, Some(_)) => std::cmp::Ordering::Less,
+            (Some(_), None) => std::cmp::Ordering::Greater,
+            (Some(p), Some(q)) => match (p.parse::<f64>(), q.parse::<f64>()) {
+                (Ok(m), Ok(n)) => m.total_cmp(&n),
+                _ => p.cmp(q),
+            },
+        };
+        if o.is_ne() {
+            return o;
+        }
+    }
+}
+
 /// Every milestone the log has reached, each with the entry that crossed
 /// it, in the order they were crossed. Archived entries and clauses that did
 /// not happen are left out. `at` becomes each one's unlock time.
@@ -532,6 +552,20 @@ mod tests {
 
     fn ids(m: &[Milestone]) -> Vec<&str> {
         m.iter().map(|m| m.id.as_str()).collect()
+    }
+
+    #[test]
+    fn milestones_on_the_same_day_sort_by_size() {
+        let d = date(2026, 11, 2);
+        let log = [entry(1, d, "Filled 1200 cancellation slots")];
+        let mut got: Vec<Milestone> = reached(&log, at()).into_iter().filter(|m| m.kind == Kind::Amount).collect();
+        got.reverse();
+        got.sort_by(by_id);
+        let steps: Vec<&str> = got.iter().map(|m| m.id.rsplit(':').next().unwrap()).collect();
+        assert_eq!(steps, ["10", "50", "100", "250", "500", "1000"]);
+        let months = super::super::review::months(&log, &got);
+        let steps: Vec<&str> = months[0].milestones.iter().map(|m| m.id.rsplit(':').next().unwrap()).collect();
+        assert_eq!(steps, ["10", "50", "100", "250", "500", "1000"], "the roll-up too");
     }
 
     #[test]

@@ -57,7 +57,7 @@ pub fn months(entries: &[Entry], saved: &[Milestone]) -> Vec<Month> {
             let owned: Vec<Entry> = list.iter().map(|e| (*e).clone()).collect();
             let picker = talk::topics(&owned);
             let mut milestones: Vec<Milestone> = saved.iter().filter(|m| month_key(m.day) == key).cloned().collect();
-            milestones.sort_by(|a, b| b.day.cmp(&a.day).then(a.id.cmp(&b.id)));
+            milestones.sort_by(|a, b| b.day.cmp(&a.day).then_with(|| super::achievements::by_id(a, b)));
             let mut top = talk::evidence(list.iter().copied(), &Filter::default());
             top.truncate(TOP);
             Month {

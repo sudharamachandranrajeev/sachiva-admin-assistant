@@ -404,7 +404,7 @@ impl Store {
                 .cmp(&a.unlocked_at)
                 .then(b.day.cmp(&a.day))
                 .then(b.entry_id.cmp(&a.entry_id))
-                .then(a.id.cmp(&b.id))
+                .then_with(|| achievements::by_id(a, b))
         });
         let saved: HashSet<String> = unlocked.iter().map(|m| m.id.clone()).collect();
         Ok(Achievements {

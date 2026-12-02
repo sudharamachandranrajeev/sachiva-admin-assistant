@@ -236,7 +236,7 @@ pub fn milestones_for(topic: &Topic, evidence: &[Evidence], saved: &[Milestone])
         })
         .cloned()
         .collect();
-    out.sort_by(|a, b| b.day.cmp(&a.day).then(a.id.cmp(&b.id)));
+    out.sort_by(|a, b| b.day.cmp(&a.day).then_with(|| super::achievements::by_id(a, b)));
     out
 }
 
