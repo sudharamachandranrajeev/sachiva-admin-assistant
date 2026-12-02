@@ -4,8 +4,10 @@
 // (ok, locked, first, setup), update (an update is waiting), kind (install kind),
 // logsearch (words typed into the Work log search), offerheld (Add a suggestion
 // the checker stops), nooffers (no "Add to log?" suggestions), logtab
-// (achievements), nogap (no gap suggestion), unlock (a milestone just reached),
-// friday (the Friday reminder is on).
+// (achievements, talk, stories, appraisal), nogap (no gap suggestion), unlock
+// (a milestone just reached), friday (the Friday reminder is on), story (open
+// the first STAR story), storyheld (saving it meets a checker finding),
+// bands (band settings filled in).
 import { mockIPC } from '@tauri-apps/api/mocks'
 import demo from './demo.json'
 
@@ -157,6 +159,71 @@ const logCatalogue = {
   ksf: [['core1', 'Core 1 Communication'], ['core4', 'Core 4 Service improvement'], ['ik1', 'IK1 Information processing'],
     ['g3', 'G3 Procurement and commissioning'], ['g5', 'G5 Services and project management']].map(([id, label]) => ({ id, label })),
 }
+// "Talk about this", STAR stories, the monthly roll-up and the evidence pack.
+const ev = (e: any, why: string[]) => ({ entry: e, outcome: why.includes('Has an outcome'), number: why.includes('Has a number'),
+  scope: null, why })
+const evidence = [ev(workLog[0], ['Has an outcome', 'Has a number']), ev(workLog[5], ['Has a number']), ev(workLog[1], ['Has a number'])]
+const sentence = (text: string, e: any, from = 'entry', we = false) => ({ text, entryId: e?.id ?? null, from, we })
+let stories: any[] = [
+  { id: '0192f0c4-0000-7000-8000-000000000051', title: 'Filling ENT cancellation slots', entryIds: [workLog[5].id, workLog[0].id],
+    situation: [sentence('This was on the ENT Clinic A waiting list, which had RTT targets.', workLog[0], 'record')],
+    task: [],
+    action: [sentence('We filled 6 cancellation slots.', workLog[5], 'entry', true), sentence('I filled 14 of 16 cancellation slots.', workLog[0])],
+    result: [sentence('So no RTT breaches.', workLog[0])],
+    competencies: ['prioritising', 'pressure', 'service'], ksf: ['core4', 'g5'], confirmed: false,
+    questions: [
+      { id: 'missing:task', part: 'task', entryId: null, text: 'What were you asked to do, or what needed to happen?' },
+      { id: `we:${workLog[5].id}`, part: 'action', entryId: workLog[5].id, text: 'This says “we”. What did you do yourself?' },
+    ],
+    createdAt: '2026-11-05T10:00:00Z', updatedAt: '2026-11-05T10:00:00Z', revision: 1 },
+  { id: '0192f0c4-0000-7000-8000-000000000052', title: 'Training new starters', entryIds: [workLog[6].id],
+    situation: [sentence('Two new starters joined the booking team.', null, 'you')],
+    task: [sentence('I was asked to show them the booking system.', null, 'you')],
+    action: [sentence('I trained 2 new starters on the booking system.', workLog[6])],
+    result: [sentence('Both now book clinics on their own.', null, 'you')],
+    competencies: ['supporting', 'teamwork'], ksf: ['core2', 'g6'], confirmed: true, questions: [],
+    createdAt: '2026-10-29T10:00:00Z', updatedAt: '2026-10-30T10:00:00Z', revision: 3 },
+]
+const topicList = {
+  competencies: logCatalogue.competencies.map((c) => ({ id: `competency:${c.id}`, label: c.label,
+    entries: workLog.filter((e) => !e.archived && !e.reading.negated && e.reading.competencies.includes(c.id)).length })),
+  ksf: logCatalogue.ksf.map((k) => ({ id: `ksf:${k.id}`, label: k.label,
+    entries: workLog.filter((e) => !e.archived && !e.reading.negated && e.reading.ksf.includes(k.id)).length })).filter((k) => k.entries),
+}
+const talkAbout = (id: string) => {
+  const [kind, key] = id.split(':')
+  const label = [...topicList.competencies, ...topicList.ksf].find((t) => t.id === id)?.label ?? key
+  const has = (e: any) => !e.archived && !e.reading.negated && (kind === 'ksf' ? e.reading.ksf : e.reading.competencies).includes(key)
+  const evs = evidence.filter((x) => has(x.entry))
+  return { id, label, evidence: evs,
+    totals: evs.some((x) => x.entry.reading.activity === 'cancellation_slots') ? ['Filled 20 cancellation slots in 2026', 'Booked 6 patients in 2026'] : [],
+    milestones: logMilestones.filter((m) => evs.some((x) => x.entry.id === m.entryId) || m.competency === key),
+    stories: stories.filter((s) => (kind === 'ksf' ? s.ksf : s.competencies).includes(key)) }
+}
+const logMonths = [
+  { key: '2026-11', label: 'November 2026', entries: 3, tallies: tally(workLog.slice(0, 4)), milestones: logMilestones.slice(0, 3),
+    competencies: [{ id: 'competency:prioritising', label: 'Prioritising', entries: 2 }, { id: 'competency:service', label: 'Service to patients', entries: 2 },
+      { id: 'competency:accuracy', label: 'Accuracy', entries: 1 }],
+    ksf: [{ id: 'ksf:core4', label: 'Core 4 Service improvement', entries: 1 }, { id: 'ksf:g5', label: 'G5 Services and project management', entries: 2 }],
+    top: [evidence[0], evidence[2], ev(workLog[3], ['Has a number'])] },
+  { key: '2026-10', label: 'October 2026', entries: 3, tallies: tally(workLog.slice(4, 7)), milestones: logMilestones.slice(3),
+    competencies: [{ id: 'competency:accuracy', label: 'Accuracy', entries: 1 }, { id: 'competency:supporting', label: 'Supporting others', entries: 1 }],
+    ksf: [{ id: 'ksf:ik1', label: 'IK1 Information processing', entries: 1 }],
+    top: [ev(workLog[4], ['Has a number']), evidence[1], ev(workLog[6], ['Has a number'])] },
+]
+let bands: any = p.get('bands') ? { myBand: 'Band 3', aimingFor: 'Band 4', nextBand: { core4: 'Leads a small change to how the clinic list is run.' } }
+  : { myBand: '', aimingFor: '', nextBand: {} }
+const packOf = (from: string, to: string) => {
+  const group = (id: string) => {
+    const t = talkAbout(id)
+    const key = id.split(':')[1]
+    return { id: t.id, label: t.label, evidence: t.evidence, totals: t.totals, stories: t.stories, milestones: t.milestones,
+      expects: id.startsWith('ksf:') ? bands.nextBand[key] ?? null : null }
+  }
+  return { from, to, myBand: bands.myBand, aimingFor: bands.aimingFor, entries: 6,
+    ksf: topicList.ksf.map((k) => group(k.id)).filter((g) => g.evidence.length),
+    competencies: topicList.competencies.filter((c) => c.entries).map((c) => group(c.id)).filter((g) => g.evidence.length) }
+}
 
 mockIPC((cmd, args: any) => {
   switch (cmd) {
@@ -188,6 +255,22 @@ mockIPC((cmd, args: any) => {
     case 'dismiss_work_log_offer': logOffers = logOffers.filter((x: any) => x.id !== args.id); return null
     case 'work_log_achievements': return logAchievements
     case 'snooze_work_log_gap': logAchievements = { ...logAchievements, gap: null }; return null
+    case 'work_log_topics': return topicList
+    case 'work_log_talk': return talkAbout(args.topic)
+    case 'work_log_stories': return stories
+    case 'draft_work_log_story': return { value: stories[0], findings: [] }
+    case 'save_work_log_story':
+      if (p.get('storyheld') && args.choice === 'check')
+        return { value: null, findings: [{ at: 'result.1', kind: 'name', start: 0, end: 9, text: 'Mrs Smith', message: 'This looks like a name.' }] }
+      stories = stories.map((s) => (s.id === args.story.id ? { ...args.story, revision: s.revision + 1 } : s))
+      return { value: stories.find((s) => s.id === args.story.id), findings: [] }
+    case 'answer_work_log_story': return { value: stories.find((s) => s.id === args.id), findings: [] }
+    case 'delete_work_log_story': stories = stories.filter((s) => s.id !== args.id); return null
+    case 'work_log_months': return logMonths
+    case 'get_work_log_bands': return bands
+    case 'set_work_log_bands': bands = args.bands; return { value: bands, findings: [] }
+    case 'work_log_pack': return packOf(args.from, args.to)
+    case 'export_appraisal_pack': return { saved: true, masked: 2 }
     case 'get_friday_prompt': return fridayPrompt
     case 'set_friday_prompt': fridayPrompt = args.prompt; return null
     case 'friday_opens_log': return false
@@ -232,6 +315,14 @@ const { app } = await import('../src/lib/state.svelte.ts')
 await new Promise((r) => setTimeout(r, 300))
 if (p.get('view')) app.view = p.get('view') as any
 if (p.get('logtab')) app.logTab = p.get('logtab') as any
+if (p.get('story')) app.openStory = stories[0].id
+if (p.get('storyheld')) {
+  await new Promise((r) => setTimeout(r, 300))
+  const area = document.querySelector<HTMLTextAreaElement>('.part textarea')
+  if (area) { area.value += ' Mrs Smith said thank you.'; area.dispatchEvent(new Event('input', { bubbles: true })) }
+  await new Promise((r) => setTimeout(r, 100))
+  ;[...document.querySelectorAll<HTMLButtonElement>('.actions button')].find((b) => b.textContent?.trim() === 'Save')?.click()
+}
 if (p.get('unlock')) app.unlocked = 'Milestone reached: 10 cancellation slots filled'
 if (p.get('work')) {app.view='lists';app.clinicTab='work'}
 if (p.get('workedit')) app.editing={task:structuredClone(workJobs.find(t=>t.workflow.type===p.get('workedit'))!) as any,isNew:false}
