@@ -3,6 +3,7 @@
 //! it running so reminders arrive with the window closed; on Android the
 //! next few days of reminders are handed to the system as exact alarms.
 
+mod ai;
 mod calendar;
 mod clinic;
 mod data;
@@ -620,6 +621,7 @@ pub fn run() {
                 let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
             }
             let tz = TimeZone::try_system().unwrap_or(TimeZone::UTC);
+            app.manage(ai::AiState::default());
             app.manage(App {
                 inner: Mutex::new(Inner { store: None, key: None, key_storage: None, problem: None, notice: None }),
                 dir,
@@ -707,6 +709,16 @@ pub fn run() {
             review::set_work_log_bands,
             review::work_log_pack,
             review::export_appraisal_pack,
+            ai::get_ai_help,
+            ai::set_ai_help,
+            ai::ai_check,
+            ai::ai_prepare,
+            ai::ai_send,
+            ai::ai_stop,
+            ai::ai_cancel,
+            ai::ai_sent_log,
+            ai::clear_ai_sent_log,
+            ai::accept_work_log_polish,
             done_tasks,
             new_task,
             save_task,

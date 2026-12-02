@@ -185,6 +185,11 @@ impl Prompt {
     }
 }
 
+/// A fresh id for a prepared request.
+pub fn token() -> String {
+    uuid::Uuid::now_v7().to_string()
+}
+
 /// Text after the checker's mask: "[phone]" instead of a phone number.
 pub fn masked(text: &str, year: i32) -> String {
     checker::mask(text, &checker::check(text, year))
