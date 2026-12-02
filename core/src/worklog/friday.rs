@@ -65,6 +65,20 @@ impl Friday {
         self.between(now - SignedDuration::from_hours(24 * 8), now, tz).pop()
     }
 
+    /// Prompts in `(from, to]` still to show: one already answered (on any
+    /// device; `taken` syncs) is not shown again.
+    pub fn due(&self, from: Timestamp, to: Timestamp, taken: Option<Timestamp>, tz: &TimeZone) -> Vec<Timestamp> {
+        let mut out = self.between(from, to, tz);
+        out.retain(|t| taken.is_none_or(|k| *t > k));
+        out
+    }
+
+    /// Whether the latest prompt at or before `now` was answered (on any
+    /// device): a prompt still showing here can go.
+    pub fn answered(&self, now: Timestamp, taken: Option<Timestamp>, tz: &TimeZone) -> bool {
+        self.last(now, tz).is_some_and(|l| taken.is_some_and(|k| k >= l))
+    }
+
     /// Whether opening Sachiva now should go to the Work log: a prompt came
     /// in the last [`OPEN_WITHIN_HOURS`] and has not opened it yet. Returns
     /// that prompt, to be saved as taken.
@@ -142,6 +156,23 @@ mod tests {
         assert_eq!(f.opens_log(at("2026-11-06T18:00:00Z"), None, &tz), Some(prompt));
         assert_eq!(f.opens_log(at("2026-11-06T18:00:00Z"), Some(prompt), &tz), None, "only once");
         assert_eq!(f.opens_log(at("2026-11-07T09:00:00Z"), None, &tz), None, "too long after");
+    }
+
+    #[test]
+    fn a_prompt_answered_on_any_device_is_not_shown_again_that_week() {
+        let f = Friday { on: true, ..Friday::default() };
+        let tz = london();
+        let week1 = at("2026-11-06T16:00:00Z");
+        let (from, to) = (at("2026-11-06T15:00:00Z"), at("2026-11-06T17:00:00Z"));
+        assert_eq!(f.due(from, to, None, &tz), [week1]);
+        assert!(!f.answered(at("2026-11-06T16:30:00Z"), None, &tz));
+        // Answered on the phone (taken = that week's prompt): the laptop skips it.
+        assert!(f.due(from, to, Some(week1), &tz).is_empty());
+        assert!(f.answered(at("2026-11-06T16:30:00Z"), Some(week1), &tz));
+        // Next week's prompt still comes.
+        let week2 = at("2026-11-13T16:00:00Z");
+        assert_eq!(f.due(at("2026-11-13T15:00:00Z"), at("2026-11-13T17:00:00Z"), Some(week1), &tz), [week2]);
+        assert!(!f.answered(at("2026-11-13T16:30:00Z"), Some(week1), &tz));
     }
 
     #[test]

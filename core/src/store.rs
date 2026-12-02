@@ -17,6 +17,7 @@ use crate::model::{Kind, Span, Task};
 use crate::recur;
 use crate::waitlist::{Figures, WaitList};
 
+mod acks;
 mod ai;
 pub mod calendar;
 mod clinic;
@@ -318,6 +319,13 @@ const MIGRATIONS: &[&str] = &[
             "work_log_stories" => "work_log_story", "id";
             "kv" => "setting", "key";
         )
+    ),
+    // 14: reminder moments answered (done, snoozed, dismissed) on any device,
+    // id `task_id:moment`, so every device stays quiet for them.
+    concat!(
+        "CREATE TABLE reminder_acks (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);",
+        queue_triggers!("reminder_acks" => "reminder_ack", "id";),
+        held_triggers!("reminder_acks" => "reminder_ack", "id";)
     ),
 ];
 

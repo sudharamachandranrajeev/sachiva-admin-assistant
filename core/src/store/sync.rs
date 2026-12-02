@@ -44,6 +44,7 @@ pub const ENTITIES: &[(&str, &str, &str)] = &[
     ("work_log_milestone", "work_log_milestones", "id"),
     ("work_log_snoozed", "work_log_snoozed", "id"),
     ("work_log_story", "work_log_stories", "id"),
+    ("reminder_ack", "reminder_acks", "id"),
     ("setting", "kv", "key"),
 ];
 
@@ -197,6 +198,7 @@ fn check(entity: &str, id: &str, json: &str) -> Result<()> {
         "work_log_milestone" => parse::<crate::worklog::achievements::Milestone>(json),
         "work_log_snoozed" => parse::<super::worklog::Snoozed>(json),
         "work_log_story" => parse::<crate::worklog::star::Story>(json),
+        "reminder_ack" => parse::<crate::reminders::Ack>(json),
         "setting" => match id {
             "reminders.settings" => parse::<crate::reminders::Settings>(json),
             "work_log_pack" => parse::<crate::worklog::review::Bands>(json),
@@ -573,6 +575,7 @@ impl Store {
             "work_log_milestone" => ("Milestone", text("title")),
             "work_log_snoozed" => ("Snoozed reminder", String::new()),
             "work_log_story" => ("Story", text("title")),
+            "reminder_ack" => ("Reminder", task_title(&text("taskId"))),
             "setting" => (
                 "Setting",
                 match id {
@@ -801,6 +804,7 @@ mod tests {
             "maintenance.day",
             "reminders.lastTick",
             "reminders.scheduled",
+            crate::reminders::DEVICE_KEY,
         ] {
             s.set(key, &true).unwrap();
         }
