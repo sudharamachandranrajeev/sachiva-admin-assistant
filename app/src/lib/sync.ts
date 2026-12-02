@@ -49,6 +49,7 @@ export function syncLine(s: SyncStatus | null, now: Date = new Date()): SyncLine
   if (!s) return null
   if (s.needsRecovery) return { text: 'Sync needs your recovery key: see Settings › Sync', tone: 'warn', tailscale: false }
   if (!s.signedIn) return null
+  if (s.outdated) return { text: 'Update Sachiva to keep syncing', tone: 'warn', tailscale: false }
   if (s.needsChoice) return { text: 'Sync is waiting: choose how to start in Settings › Sync', tone: 'warn', tailscale: false }
   if (s.problem) return { text: PROBLEM[s.problem], tone: 'warn', tailscale: s.problem === 'tailscale' }
   if (s.pending > 0) return { text: `${s.pending} ${s.pending === 1 ? 'change' : 'changes'} waiting`, tone: 'wait', tailscale: false }
@@ -60,7 +61,15 @@ export function syncLine(s: SyncStatus | null, now: Date = new Date()): SyncLine
 /** How many things wait for the user in Settings › Sync (nav badge). */
 export function syncBadge(s: SyncStatus | null): number {
   if (!s?.signedIn) return 0
-  return s.replaced + s.clashes + (s.needsChoice ? 1 : 0)
+  return s.replaced + s.clashes + (s.needsChoice ? 1 : 0) + (s.outdated || s.held > 0 ? 1 : 0)
+}
+
+/** The calm "update this device" notice; null when nothing waits on an update. */
+export function versionNotice(s: SyncStatus | null): string | null {
+  if (!s?.signedIn) return null
+  if (s.outdated) return 'Your other devices use a newer Sachiva. Update this device to keep syncing.'
+  if (s.held > 0) return `${s.held} ${s.held === 1 ? 'item was' : 'items were'} made by a newer Sachiva. Update this device.`
+  return null
 }
 
 /** "Linux computer · last synced 2 min ago", "Android phone · last change seen 3 h ago". */

@@ -3,6 +3,7 @@
   import { api, message, type Replaced, type SyncDevices, type SyncStatus } from './api'
   import { app } from './state.svelte'
   import AddDevice from './AddDevice.svelte'
+  import VersionBanner from './VersionBanner.svelte'
   import { TAILSCALE_HELP, checkedText, deviceSeen, replacedCount, replacedFrom, replacedName, syncLine } from './sync'
 
   // Settings > Sync: a Brahma account keeps every Sachiva record the same
@@ -148,6 +149,7 @@
     run(async () => {
       status = await api.syncFirst(how)
       await app.refresh()
+      if (status.outdated) return
       app.say(how === 'merge' ? 'Synced. Records from both are kept.' : "Synced. This device now has the account's records; a backup of what was here is in Backups.")
     })
   const check = () =>
@@ -211,6 +213,7 @@
         </div>
       </div>
     {/if}
+    <VersionBanner />
     {#if line}<p class="line {line.tone}" role="status">{line.text}{#if line.tailscale && app.status?.platform === 'android'}{' '}<button class="link" disabled={busy} onclick={tailscale}>Open Tailscale</button>{/if}</p>{/if}
     <p class="hint">
       Last synced: {when(status.lastSync)}{#if status.pending}{' · '}{status.pending} waiting to send{/if}. Sachiva syncs a

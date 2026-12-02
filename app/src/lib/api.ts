@@ -431,6 +431,8 @@ export interface SyncStatus {
   pending: number
   /** Records from other devices held back: made by a newer Sachiva. */
   held: number
+  /** The version the account asks for, when this Sachiva is older: nothing is sent until it updates. */
+  outdated: string | null
   /** Changes replaced on another device, waiting for Restore or Dismiss. */
   replaced: number
   /** Booking clashes to settle. */

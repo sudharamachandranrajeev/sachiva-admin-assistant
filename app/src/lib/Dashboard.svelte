@@ -26,6 +26,7 @@
   import TaskRow from './TaskRow.svelte'
   import PrioritySelect from './PrioritySelect.svelte'
   import SyncLine from './SyncLine.svelte'
+  import VersionBanner from './VersionBanner.svelte'
 
   let { now, alarms }: { now: Date; alarms: AlarmAccess | null } = $props()
 
@@ -91,6 +92,7 @@
   </p>
 {/if}
 
+<VersionBanner />
 <ClashCard />
 <RecentReminders />
 

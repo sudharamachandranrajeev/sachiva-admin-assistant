@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { TAILSCALE_HELP, ago, checkedText, countdown, deviceSeen, expiresText, replacedCount, replacedFrom, replacedName, secondsLeft, syncBadge, syncLine } from './sync.ts'
+import { TAILSCALE_HELP, ago, checkedText, countdown, deviceSeen, expiresText, replacedCount, replacedFrom, replacedName, secondsLeft, syncBadge, syncLine, versionNotice } from './sync.ts'
 import { shownPriorityId } from './importance.ts'
 
 const now = new Date('2026-11-30T09:00:00Z')
@@ -30,7 +30,7 @@ test('replaced changes are named and placed', () => {
 
 const st = (over) => ({
   signedIn: true, server: 'https://sync.example.org', email: 'a@example.com', needsRecovery: false, joinCode: null,
-  lastSync: '2026-11-30T08:58:00Z', lastError: null, problem: null, pending: 0, held: 0, replaced: 0, clashes: 0,
+  lastSync: '2026-11-30T08:58:00Z', lastError: null, problem: null, pending: 0, held: 0, outdated: null, replaced: 0, clashes: 0,
   needsChoice: false, deviceName: 'Ward laptop', ...over,
 })
 test('the sync status line reads in plain words', () => {
@@ -53,6 +53,18 @@ test('the nav badge counts what waits for the user', () => {
   assert.equal(syncBadge(st({ signedIn: false, replaced: 2 })), 0)
   assert.equal(syncBadge(st({ replaced: 2, clashes: 1 })), 3)
   assert.equal(syncBadge(st({ needsChoice: true })), 1)
+})
+
+test('the update notice counts held items and names an outdated device', () => {
+  assert.equal(versionNotice(null), null)
+  assert.equal(versionNotice(st({})), null)
+  assert.equal(versionNotice(st({ signedIn: false, held: 2 })), null)
+  assert.equal(versionNotice(st({ held: 1 })), '1 item was made by a newer Sachiva. Update this device.')
+  assert.equal(versionNotice(st({ held: 3 })), '3 items were made by a newer Sachiva. Update this device.')
+  assert.equal(versionNotice(st({ held: 3, outdated: '0.7.0' })), 'Your other devices use a newer Sachiva. Update this device to keep syncing.')
+  assert.deepEqual(syncLine(st({ outdated: '0.7.0', pending: 2, needsChoice: true }), now), { text: 'Update Sachiva to keep syncing', tone: 'warn', tailscale: false })
+  assert.equal(syncBadge(st({ held: 4 })), 1, 'one notice, however many items')
+  assert.equal(syncBadge(st({ outdated: '0.7.0', held: 4 })), 1)
 })
 
 test('devices and connection checks read in plain words', () => {
