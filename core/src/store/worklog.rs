@@ -9,6 +9,7 @@ use serde::Deserialize;
 
 use super::records;
 use super::*;
+use crate::worklog::achievements::{self, Achievements, Milestone};
 use crate::worklog::harvest::{self, Known};
 use crate::worklog::totals::{self, Filter, Period, Totals, Week};
 use crate::worklog::{self, Entry, Field, Learned, MAX_QUANTITY, MAX_TEXT, Offer, Reading};
@@ -52,6 +53,34 @@ fn clean_text(text: &str) -> Result<String> {
         return Err(Error::Invalid("The entry has characters that cannot be saved.".into()));
     }
     Ok(text.to_owned())
+}
+
+/// A gap suggestion the user dismissed, hidden until `until`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Snoozed {
+    id: String,
+    until: Date,
+    at: Timestamp,
+}
+
+fn snoozed_map(conn: &Connection) -> Result<HashMap<String, Date>> {
+    Ok(records::all::<Snoozed>(conn, "work_log_snoozed")?.into_iter().map(|s| (s.id, s.until)).collect())
+}
+
+/// Save every milestone the log has now reached and that is not saved yet,
+/// in the same undo group as the change that reached it, under the same
+/// label. So undoing that change takes back what it unlocked, and nothing
+/// else ever does: archiving or editing an entry later leaves its
+/// milestones in place.
+fn unlock(tx: &rusqlite::Transaction, group: i64, label: &str, now: Timestamp) -> Result<()> {
+    let entries: Vec<Entry> = records::all(tx, "work_log")?;
+    let saved: HashSet<String> =
+        records::all::<Milestone>(tx, "work_log_milestone")?.into_iter().map(|m| m.id).collect();
+    for m in achievements::reached(&entries, now).into_iter().filter(|m| !saved.contains(&m.id)) {
+        records::put(tx, group, "work_log_milestone", &m.id, &m, label, now)?;
+    }
+    Ok(())
 }
 
 fn learned_map(conn: &Connection) -> Result<HashMap<String, Learned>> {
@@ -169,6 +198,7 @@ impl Store {
                 revision: 1,
             };
             records::put(tx, group, "work_log", &entry.id, &entry, "log done", now)?;
+            unlock(tx, group, "log done", now)?;
             Ok(entry)
         })
     }
@@ -202,6 +232,7 @@ impl Store {
             entry.revision += 1;
             entry.updated_at = now;
             records::put(tx, group, "work_log", id, &entry, "edit work log entry", now)?;
+            unlock(tx, group, "edit work log entry", now)?;
             Ok(entry)
         })
     }
@@ -266,6 +297,7 @@ impl Store {
             entry.revision += 1;
             entry.updated_at = now;
             records::put(tx, group, "work_log", &entry.id, &entry, "correct work log entry", now)?;
+            unlock(tx, group, "correct work log entry", now)?;
             Ok(entry)
         })
     }
@@ -345,6 +377,7 @@ impl Store {
                 revision: 1,
             };
             records::put(tx, group, "work_log", &entry.id, &entry, "add suggestion to log", now)?;
+            unlock(tx, group, "add suggestion to log", now)?;
             Ok(entry)
         })
     }
@@ -361,6 +394,42 @@ impl Store {
         })
     }
 
+    /// Milestones reached, newest first; the nearest ones still to come; and
+    /// at most one gap suggestion.
+    pub fn work_log_achievements(&self, tz: &TimeZone, now: Timestamp) -> Result<Achievements> {
+        let entries = self.work_log()?;
+        let mut unlocked: Vec<Milestone> = records::all(&self.conn, "work_log_milestone")?;
+        unlocked.sort_by(|a, b| {
+            b.unlocked_at
+                .cmp(&a.unlocked_at)
+                .then(b.day.cmp(&a.day))
+                .then(b.entry_id.cmp(&a.entry_id))
+                .then(a.id.cmp(&b.id))
+        });
+        let saved: HashSet<String> = unlocked.iter().map(|m| m.id.clone()).collect();
+        Ok(Achievements {
+            next_up: achievements::next_up(&entries, &saved),
+            gap: achievements::gap(&entries, &snoozed_map(&self.conn)?, local_day(now, tz)),
+            unlocked,
+        })
+    }
+
+    /// Hide a gap suggestion for 30 days. Undo brings it back.
+    pub fn snooze_work_log_gap(&mut self, id: &str, tz: &TimeZone, now: Timestamp) -> Result<()> {
+        let today = local_day(now, tz);
+        let current = achievements::gap(&self.work_log()?, &snoozed_map(&self.conn)?, today);
+        if current.is_none_or(|g| g.id != id) {
+            return Err(Error::Invalid("This suggestion is no longer there.".into()));
+        }
+        let until = today
+            .checked_add(jiff::ToSpan::days(achievements::SNOOZE_DAYS))
+            .map_err(|_| Error::Invalid("That date is out of range.".into()))?;
+        self.change(|tx, group| {
+            let s = Snoozed { id: id.to_owned(), until, at: now };
+            records::put(tx, group, "work_log_snoozed", id, &s, "dismiss log suggestion", now)
+        })
+    }
+
     /// Archive or bring back an entry. Entries are never deleted.
     pub fn archive_work_log(&mut self, id: &str, revision: u32, archived: bool, now: Timestamp) -> Result<Entry> {
         self.change(|tx, group| {
@@ -373,6 +442,11 @@ impl Store {
             entry.updated_at = now;
             let label = if archived { "archive work log entry" } else { "bring back work log entry" };
             records::put(tx, group, "work_log", id, &entry, label, now)?;
+            // Bringing an entry back can reach something; archiving never
+            // takes anything away.
+            if !archived {
+                unlock(tx, group, label, now)?;
+            }
             Ok(entry)
         })
     }
@@ -757,7 +831,7 @@ mod tests {
         )
         .unwrap();
         let mut store = Store::init(conn).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 9);
+        assert_eq!(store.schema_version().unwrap(), MIGRATIONS.len() as i64);
         let old = store.work_log().unwrap().remove(0);
         assert_eq!(old.source, None);
         assert_eq!(find(&store, "pathways").len(), 1, "old entries are searchable");
@@ -767,5 +841,135 @@ mod tests {
         store.undo().unwrap();
         assert_eq!(store.undo().unwrap().unwrap().label, "log done");
         assert_eq!(fts_rows(&store), (0, 0));
+    }
+
+    fn milestone_ids(s: &Store) -> Vec<String> {
+        let mut ids: Vec<String> =
+            s.work_log_achievements(&UTC, now()).unwrap().unlocked.into_iter().map(|m| m.id).collect();
+        ids.sort();
+        ids
+    }
+
+    #[test]
+    fn milestones_are_saved_once_and_never_taken_away() {
+        let mut s = Store::memory().unwrap();
+        s.log_done("Filled 6 cancellation slots", &UTC, at("2026-11-02T09:00:00Z")).unwrap();
+        let e = s.log_done("Filled 5 cancellation slots", &UTC, now()).unwrap();
+        let a = s.work_log_achievements(&UTC, now()).unwrap();
+        let ten = a.unlocked.iter().find(|m| m.title == "10 cancellation slots filled").unwrap().clone();
+        assert_eq!((ten.entry_id.as_str(), ten.day), (e.id.as_str(), "2026-11-04".parse().unwrap()));
+        assert_eq!(ten.unlocked_at, now());
+        assert_eq!(a.unlocked[0].entry_id, e.id, "newest first");
+        assert!(a.next_up.iter().any(|p| p.text == "11 of 50 cancellation slots filled"), "{:?}", a.next_up);
+
+        // Archive, edit and correct: the milestone stays, unchanged.
+        let before = milestone_ids(&s);
+        let later = at("2026-11-05T09:00:00Z");
+        let edited = s.edit_work_log_text(&e.id, e.revision, "Filled 1 cancellation slot", &UTC, later).unwrap();
+        let archived = s.archive_work_log(&e.id, edited.revision, true, later).unwrap();
+        assert_eq!(milestone_ids(&s), before);
+        let kept = s.work_log_achievements(&UTC, later).unwrap();
+        assert_eq!(kept.unlocked.iter().find(|m| m.id == ten.id), Some(&ten), "saved as it was, never moved");
+        // Logging past 10 again does not unlock it a second time.
+        s.archive_work_log(&e.id, archived.revision, false, later).unwrap();
+        s.log_done("Filled 9 cancellation slots", &UTC, later).unwrap();
+        let again = s.work_log_achievements(&UTC, later).unwrap();
+        assert_eq!(again.unlocked.iter().filter(|m| m.id == ten.id).count(), 1);
+        assert_eq!(again.unlocked.iter().find(|m| m.id == ten.id).unwrap().entry_id, e.id);
+    }
+
+    #[test]
+    fn archived_entries_do_not_unlock_new_milestones() {
+        let mut s = Store::memory().unwrap();
+        let big = s.log_done("Typed 8 letters", &UTC, now()).unwrap();
+        s.archive_work_log(&big.id, big.revision, true, now()).unwrap();
+        s.log_done("Typed 5 letters", &UTC, now()).unwrap();
+        assert!(!milestone_ids(&s).iter().any(|id| id.starts_with("amount:")), "{:?}", milestone_ids(&s));
+    }
+
+    #[test]
+    fn undoing_the_change_that_reached_a_milestone_takes_it_back() {
+        let mut s = Store::memory().unwrap();
+        s.log_done("Chased 6 POs", &UTC, now()).unwrap();
+        let first = milestone_ids(&s);
+        assert!(first.contains(&"first:activity:chasing".to_string()), "{first:?}");
+        s.log_done("Chased 4 POs", &UTC, now()).unwrap();
+        assert!(milestone_ids(&s).contains(&"amount:chasing:purchase orders:10".to_string()));
+        assert_eq!(s.undo().unwrap().unwrap().label, "log done", "the label stays the change's own");
+        assert_eq!(milestone_ids(&s), first);
+        s.undo().unwrap();
+        assert!(milestone_ids(&s).is_empty());
+        // A correction that reaches one is undone with it too.
+        let e = s.log_done("Chased 6 POs", &UTC, now()).unwrap();
+        let mut fix = e.clone();
+        fix.reading.quantity = Some(12.0);
+        s.fix_work_log(&fix, &UTC, now()).unwrap();
+        assert!(milestone_ids(&s).contains(&"amount:chasing:purchase orders:10".to_string()));
+        assert_eq!(s.undo().unwrap().unwrap().label, "correct work log entry");
+        assert!(!milestone_ids(&s).contains(&"amount:chasing:purchase orders:10".to_string()));
+    }
+
+    #[test]
+    fn one_gap_at_a_time_snoozed_for_30_days_and_undone() {
+        let mut s = Store::memory().unwrap();
+        assert_eq!(s.work_log_achievements(&UTC, now()).unwrap().gap, None, "an empty log has no gaps");
+        let e = s.log_done("Trained 2 new starters on the booking system", &UTC, at("2026-07-01T09:00:00Z")).unwrap();
+        let mut fix = e.clone();
+        fix.reading.competencies = vec![Competency::Supporting];
+        s.fix_work_log(&fix, &UTC, at("2026-07-01T09:00:00Z")).unwrap();
+        s.log_done("Booked 6 patients", &UTC, now()).unwrap();
+        let g = s.work_log_achievements(&UTC, now()).unwrap().gap.unwrap();
+        assert_eq!(g.id, "competency:supporting");
+        assert!(g.text.contains("since July"), "{}", g.text);
+        assert!(s.snooze_work_log_gap("competency:teamwork", &UTC, now()).is_err(), "only the one shown");
+        s.snooze_work_log_gap(&g.id, &UTC, now()).unwrap();
+        let next = s.work_log_achievements(&UTC, now()).unwrap().gap.unwrap();
+        assert_ne!(next.id, g.id);
+        let month_on = at("2026-12-04T09:00:00Z");
+        assert_eq!(s.work_log_achievements(&UTC, month_on).unwrap().gap.unwrap().id, g.id, "back after 30 days");
+        assert_eq!(s.undo().unwrap().unwrap().label, "dismiss log suggestion");
+        assert_eq!(s.work_log_achievements(&UTC, now()).unwrap().gap.unwrap().id, g.id);
+    }
+
+    #[test]
+    fn migration_from_version_nine_keeps_entries_and_finds_their_milestones() {
+        let conn = Connection::open_in_memory().unwrap();
+        for (i, step) in MIGRATIONS.iter().take(9).enumerate() {
+            conn.execute_batch(step).unwrap();
+            conn.pragma_update(None, "user_version", i as i64 + 1).unwrap();
+        }
+        let day = "2026-11-02".parse().unwrap();
+        let reading = worklog::read("Validated 40 RTT pathways", day, &HashMap::new());
+        let id = "0192f0c4-0000-7000-8000-000000000031";
+        let json = serde_json::json!({
+            "id": id, "day": "2026-11-02", "text": "Validated 40 RTT pathways", "reading": reading,
+            "userFixed": [], "archived": false, "createdAt": at("2026-11-02T09:00:00Z"),
+            "updatedAt": at("2026-11-02T09:00:00Z"), "revision": 1
+        });
+        conn.execute(
+            "INSERT INTO work_log (id,json,updated_at) VALUES (?,?,?)",
+            params![id, json.to_string(), now().as_second()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO history (group_id, task_id, label, at, entity) VALUES (1, ?, 'log done', ?, 'work_log')",
+            params![id, now().as_second()],
+        )
+        .unwrap();
+        let mut store = Store::init(conn).unwrap();
+        assert_eq!(store.schema_version().unwrap(), 10);
+        assert_eq!(store.work_log().unwrap().len(), 1);
+        assert!(milestone_ids(&store).is_empty(), "nothing is saved until the next change");
+        assert_eq!(store.work_log_achievements(&UTC, now()).unwrap().next_up[0].text, "40 of 50 pathways logged");
+        // The next entry saves what the old one had reached, crediting it.
+        let e = store.log_done("Validated 12 RTT pathways", &UTC, now()).unwrap();
+        let a = store.work_log_achievements(&UTC, now()).unwrap();
+        let ten = a.unlocked.iter().find(|m| m.id == "amount:waiting_list:pathways:10").unwrap();
+        assert_eq!(ten.entry_id, id);
+        let fifty = a.unlocked.iter().find(|m| m.id == "amount:waiting_list:pathways:50").unwrap();
+        assert_eq!(fifty.entry_id, e.id);
+        store.undo().unwrap();
+        assert!(milestone_ids(&store).is_empty());
+        assert_eq!(store.undo().unwrap().unwrap().label, "log done");
     }
 }

@@ -8,6 +8,8 @@
 //! KSF dimensions are Sachiva's own design, not an official NHS list. The
 //! word lists live in `data/*.toml` so they are easy to extend.
 
+pub mod achievements;
+pub mod friday;
 pub mod harvest;
 mod lexicon;
 mod reader;
@@ -21,6 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::checker::{self, Finding};
 
+pub use achievements::{Achievements, Gap, Milestone, Progress};
 pub use harvest::{Offer, Source, SourceKind};
 pub use reader::read;
 pub use totals::{Filter, Period, Tally, Totals, Week};

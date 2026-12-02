@@ -155,6 +155,10 @@ const MIGRATIONS: &[&str] = &[
          DELETE FROM work_log_fts WHERE id = old.id;
      END;
      CREATE TABLE work_log_dismissed (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);",
+    // Milestones, saved once reached and never taken away, and gap suggestions
+    // the user snoozed.
+    "CREATE TABLE work_log_milestones (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);
+     CREATE TABLE work_log_snoozed (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);",
 ];
 
 pub struct Store {

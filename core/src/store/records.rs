@@ -14,6 +14,8 @@ pub(super) fn table(entity: &str) -> Result<&'static str> {
         "work_log" => Ok("work_log"),
         "work_log_learning" => Ok("work_log_learning"),
         "work_log_dismissed" => Ok("work_log_dismissed"),
+        "work_log_milestone" => Ok("work_log_milestones"),
+        "work_log_snoozed" => Ok("work_log_snoozed"),
         _ => Err(Error::Invalid("Unknown history record type.".into())),
     }
 }
