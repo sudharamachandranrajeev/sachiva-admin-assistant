@@ -16,7 +16,7 @@ use sachiva_core::model::{Kind, Task};
 use crate::sync::bridge::{device_names, put_device};
 use crate::sync::pairing::{self, DENIED, EXPIRED, Joining, Offer, Step, pair_link};
 use crate::sync::testkit::{Device, UTC, now};
-use crate::sync::{APP, Pushed, push, server_devices};
+use crate::sync::{APP, Pushed, Start, first_sync_with, push, server_devices, server_run};
 
 const EMAIL: &str = "sync-test@example.com";
 const PASSWORD: &str = "correct horse battery";
@@ -266,4 +266,157 @@ fn a_device_joins_by_pairing_through_a_local_brahma_server() {
     let grant = wait_for_grant(&acc_d, &joining).unwrap().unwrap();
     acc_d.join(&joining.ticket, &grant, d.sync.device_id()).unwrap();
     assert_eq!(sync(&mut acc_d, &mut d, true).pushed, Pushed::NeedsChoice);
+}
+
+/// About 5,000 synthetic records across kinds: jobs, counts, clinic
+/// references and slots, work-log entries and reminder answers.
+fn fill(d: &Device) -> usize {
+    use sachiva_core::clinic::{Entry as Ref, Slot};
+    use sachiva_core::jiff::SignedDuration;
+    use sachiva_core::reminders::{Ack, AckAction};
+    use sachiva_core::waitlist::WaitList;
+
+    let mut s = d.store.borrow_mut();
+    let mut tallies = Vec::new();
+    for i in 0..10 {
+        let mut t = Task::new(format!("Tally {i}"), now());
+        t.kind = Kind::Tally { unit: "calls".into() };
+        s.save(&t, now()).unwrap();
+        tallies.push(t);
+    }
+    let mut jobs = Vec::new();
+    for i in 0..1490 {
+        let t = Task::new(format!("Synthetic job {i:04}"), now());
+        s.save(&t, now()).unwrap();
+        jobs.push(t);
+    }
+    for i in 0..1500 {
+        s.add_count(&tallies[i % tallies.len()].id, 1 + (i % 3) as i64, "", now()).unwrap();
+    }
+    let list = WaitList::new("Clinic A");
+    s.save_waitlist(&list, now()).unwrap();
+    let target: sachiva_core::jiff::civil::Date = "2026-12-14".parse().unwrap();
+    for i in 0..500 {
+        s.save_clinic_entry(Ref::new(list.id.clone(), format!("REF-{i:04}"), target, now()), now()).unwrap();
+        let start = now() + SignedDuration::from_mins(15 * i);
+        s.save_clinic_slot(Slot::new(list.id.clone(), start, now()), now()).unwrap();
+    }
+    for i in 0..700 {
+        s.log_done(&format!("Typed {} clinic letters", 1 + i % 40), &UTC, now()).unwrap();
+    }
+    for (i, t) in jobs.iter().take(300).enumerate() {
+        let moment = now() + SignedDuration::from_mins(i as i64);
+        s.ack_reminder(&Ack::new(&t.id, moment, AckAction::Dismissed, None, moment)).unwrap();
+    }
+    drop(s);
+    d.records().len()
+}
+
+fn size(d: &Device, name: &str) -> f64 {
+    let p = d.dir.path().join(name);
+    let mut bytes = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+    for side in ["-wal", "-shm"] {
+        bytes += std::fs::metadata(format!("{}{side}", p.display())).map(|m| m.len()).unwrap_or(0);
+    }
+    bytes as f64 / 1_048_576.0
+}
+
+/// R6: the server keeps every batch (no compaction), so a new device pulls
+/// the whole history. Times a first Merge of about 5,000 records, a fresh
+/// device pulling them, and a cycle with nothing to do. Prints a table.
+#[test]
+#[ignore = "needs a local Brahma server and loopback allowed; run with --ignored"]
+fn first_sync_of_5000_records_is_quick_enough() {
+    let Some(home) = home_ts() else {
+        eprintln!("skipped: needs Node 24+ and BRAHMA_SERVER_TS");
+        return;
+    };
+    let server = start(&home);
+    let mut a = Device::new();
+    let t = Instant::now();
+    let records = fill(&a);
+    let made = t.elapsed();
+    let mut acc_a = Account::new(MemorySecretStore::default(), APP, "linux");
+    acc_a.sign_up(&server.url, EMAIL, PASSWORD, &server.setup, a.sync.device_id()).unwrap();
+    assert_eq!(sync(&mut acc_a, &mut a, true).pushed, Pushed::NeedsChoice);
+
+    // (a) Merge on A: every record goes out.
+    let msg = a.store.borrow().work_log_message(&UTC, now()).unwrap();
+    let t = Instant::now();
+    let c = first_sync_with(
+        Start::Merge,
+        &a.store,
+        &a.bridge,
+        &mut a.sync,
+        &msg,
+        now(),
+        || Ok(()),
+        |st, between| server_run(&mut acc_a, st, between),
+    )
+    .unwrap();
+    let merge = t.elapsed();
+    assert!(c.synced, "{c:?}");
+    assert_eq!(a.sync.pending().unwrap(), 0);
+    assert_eq!(a.store.borrow().queued().unwrap(), 0);
+    let rows: usize = a.bridge.conn.query_row("SELECT count(*) FROM brahma_rows", [], |r| r.get(0)).unwrap();
+
+    // (b) A fresh device B pulls everything.
+    let mut b = Device::new();
+    let mut acc_b = Account::new(MemorySecretStore::default(), APP, "android");
+    acc_b.sign_in(&server.url, EMAIL, PASSWORD, b.sync.device_id()).unwrap();
+    let t = Instant::now();
+    let c = sync(&mut acc_b, &mut b, true);
+    let join = t.elapsed();
+    assert!(c.applied >= records, "{c:?}");
+    assert_eq!(b.records(), a.records());
+
+    // (c) Nothing to do: asked (Sync now) and not asked (a background
+    // cycle with nothing waiting).
+    let t = Instant::now();
+    let c = sync(&mut acc_a, &mut a, true);
+    let steady_a = t.elapsed();
+    assert_eq!((c.applied, c.held), (0, 0));
+    let t = Instant::now();
+    sync(&mut acc_b, &mut b, true);
+    let steady_b = t.elapsed();
+    let t = Instant::now();
+    let c = sync(&mut acc_b, &mut b, false);
+    let idle = t.elapsed();
+    assert!(!c.synced);
+    // Of which: building the work-log message (the app does it each cycle).
+    let t = Instant::now();
+    b.store.borrow().work_log_message(&UTC, now()).unwrap();
+    let message = t.elapsed();
+
+    // One more edit after all that.
+    b.store.borrow_mut().save(&Task::new("One more", now()), now()).unwrap();
+    let t = Instant::now();
+    sync(&mut acc_b, &mut b, false);
+    let one_b = t.elapsed();
+    let t = Instant::now();
+    let c = sync(&mut acc_a, &mut a, true);
+    let one_a = t.elapsed();
+    assert_eq!(c.applied, 1);
+
+    let batches = rows.div_ceil(brahma_sync::engine::BATCH_SIZE as usize);
+    eprintln!(
+        "\nR6 first-sync timing ({records} records, {rows} rows in sync.db, {batches} batches of up to {} rows)",
+        brahma_sync::engine::BATCH_SIZE
+    );
+    eprintln!("  making the records here (setup)      {:>8.2} s", made.as_secs_f64());
+    eprintln!("  (a) Merge on A, pushing everything   {:>8.2} s", merge.as_secs_f64());
+    eprintln!("  (b) fresh B pulls everything         {:>8.2} s", join.as_secs_f64());
+    eprintln!("  (c) steady, Sync now on A            {:>8.3} s", steady_a.as_secs_f64());
+    eprintln!("      steady, Sync now on B            {:>8.3} s", steady_b.as_secs_f64());
+    eprintln!("      background, nothing waiting (B)  {:>8.3} s", idle.as_secs_f64());
+    eprintln!("        of which the work-log message  {:>8.3} s", message.as_secs_f64());
+    eprintln!("      one edit out (B)                 {:>8.3} s", one_b.as_secs_f64());
+    eprintln!("      one edit in (A)                  {:>8.3} s", one_a.as_secs_f64());
+    eprintln!("  A: sachiva.db {:.1} MB, sync.db {:.1} MB", size(&a, "sachiva.db"), size(&a, "sync.db"));
+    eprintln!("  B: sachiva.db {:.1} MB, sync.db {:.1} MB", size(&b, "sachiva.db"), size(&b, "sync.db"));
+    // The plan's limits (a debug build on a computer; a phone is slower).
+    assert!(join.as_secs_f64() < 30.0, "a new device's first pull took {join:?}");
+    for steady in [steady_a, steady_b, idle] {
+        assert!(steady.as_secs_f64() < 1.0, "a cycle with nothing to do took {steady:?}");
+    }
 }
