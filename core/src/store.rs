@@ -267,8 +267,14 @@ impl Store {
         let label = format!("finish “{}”", task.title);
         self.change(|tx, group| {
             put(tx, group, &done, &label, now)?;
+            // The next copy may already be here from another device that
+            // finished this task first; never overwrite what it holds now.
             if let Some(n) = &next {
-                put(tx, group, n, &label, now)?;
+                let known: bool =
+                    tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ?)", [&n.id], |r| r.get(0))?;
+                if !known {
+                    put(tx, group, n, &label, now)?;
+                }
             }
             Ok(())
         })?;
@@ -878,6 +884,26 @@ mod tests {
         assert_eq!(s.tasks().unwrap().len(), 1);
         assert!(!s.task(&t.id).unwrap().is_done());
         assert!(s.task(&next.id).is_err());
+    }
+
+    #[test]
+    fn finishing_never_overwrites_a_next_copy_already_here() {
+        let mut s = Store::memory().unwrap();
+        let now = at("2026-11-04T09:00:00Z");
+        let mut t = Task::new("Stock check", now);
+        t.due = Some(at("2026-11-04T16:00:00Z"));
+        t.repeat = Some(Repeat::Weekly { every: 1, days: vec![] });
+        s.save(&t, now).unwrap();
+        // Another device finished it first and already edited the next copy.
+        let tz = TimeZone::get("Europe/London").unwrap();
+        let (_, theirs) = recur::complete(&t, now, &tz);
+        let mut theirs = theirs.unwrap();
+        theirs.notes = "Moved to the back store".into();
+        s.save(&theirs, now).unwrap();
+        let next = s.complete(&t.id, at("2026-11-04T10:00:00Z"), &tz).unwrap().unwrap();
+        assert_eq!(next.id, theirs.id);
+        assert_eq!(s.task(&theirs.id).unwrap().notes, "Moved to the back store");
+        assert_eq!(s.tasks().unwrap().len(), 2);
     }
 
     #[test]
