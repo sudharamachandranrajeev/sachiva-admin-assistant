@@ -150,21 +150,40 @@ impl Layout {
     }
 
     fn lines(&mut self, slot: usize, text: &str, size: f32, bold: bool, colour: &'static str, keep: f32) {
+        self.lines_at(M, slot, text, size, bold, colour, keep);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lines_at(&mut self, x: f32, slot: usize, text: &str, size: f32, bold: bool, colour: &'static str, keep: f32) {
         let lh = size * 1.3;
-        let lines = self.m.wrap(text, size, bold, PW - 2.0 * M);
+        let lines = self.m.wrap(text, size, bold, PW - M - x);
         self.need(lh * lines.len().min(3) as f32 + keep);
         for l in lines {
             self.need(lh);
-            self.push(Some(slot), Draw::Text { x: M, y: self.y + size, size, bold, colour, text: l });
+            self.push(Some(slot), Draw::Text { x, y: self.y + size, size, bold, colour, text: l });
             self.y += lh;
         }
+    }
+
+    /// A bullet point: the bullet is decoration, the text a paragraph.
+    fn bullet(&mut self, text: &str) {
+        let s = self.slot();
+        self.need(BODY * 1.3);
+        self.push(
+            None,
+            Draw::Text { x: M + 4.0, y: self.y + BODY, size: BODY, bold: false, colour: INK, text: "•".into() },
+        );
+        self.lines_at(M + 16.0, s, text, BODY, false, INK, 0.0);
+        self.y += BODY * 0.3;
+        self.tree.push(Logical::P(s));
     }
 
     /// `keep`: room the next block needs, so a heading never ends a page.
     fn heading(&mut self, level: u16, text: &str, keep: f32) {
         let size = match level {
             1 => 18.0,
-            _ => 13.0,
+            2 => 13.0,
+            _ => 11.5,
         };
         self.y += size * 0.6;
         let s = self.slot();
@@ -311,10 +330,32 @@ pub fn build(r: &Report) -> Result<Vec<u8>, Error> {
         l.table(&s.table.columns, &rows, &[]);
     }
     l.para(&r.footnote, 9.0, "#404040");
-    render(r, l)
+    render(&r.title, l)
 }
 
-fn render(r: &Report, l: Layout) -> Result<Vec<u8>, Error> {
+/// A plain document (no charts) as a tagged PDF: the appraisal pack. The
+/// title is heading 1, so the document's headings sit one level below.
+pub fn text(t: &crate::text::Doc) -> Result<Vec<u8>, Error> {
+    use crate::text::Block;
+    let mut l = Layout { m: Metrics::new()?, pages: Vec::new(), y: M, slots: 0, tree: Vec::new(), marks: Vec::new() };
+    l.page();
+    l.heading(1, &t.title, 0.0);
+    for b in &t.blocks {
+        match b {
+            Block::Heading(level, s) => {
+                let level = u16::from((*level).clamp(1, 3));
+                l.heading(level, s, 60.0)
+            }
+            Block::Para(s) => l.para(s, BODY, INK),
+            Block::Bullet(s) => l.bullet(s),
+            Block::Note(s) => l.para(s, 9.0, "#404040"),
+            Block::Table { columns, rows } => l.table(columns, rows, &[]),
+        }
+    }
+    render(&t.title, l)
+}
+
+fn render(title: &str, l: Layout) -> Result<Vec<u8>, Error> {
     let config = ConfigurationBuilder::new()
         .set_validator(Validator::Ua(Accessibility::UA1))
         .finish()
@@ -403,7 +444,7 @@ fn render(r: &Report, l: Layout) -> Result<Vec<u8>, Error> {
         outline.push_child(done);
     }
     doc.set_outline(outline);
-    doc.set_metadata(Metadata::new().title(r.title.clone()).language("en-GB".into()).creator("Sachiva".into()));
+    doc.set_metadata(Metadata::new().title(title.to_owned()).language("en-GB".into()).creator("Sachiva".into()));
     doc.finish().map_err(|e| Error::Pdf(format!("{e:?}")))
 }
 
@@ -449,6 +490,17 @@ mod tests {
         assert!(text.contains("/StructTreeRoot"));
         assert!(text.contains("/MarkInfo"));
         assert!(text.contains("pdfuaid"), "PDF/UA identification in the metadata");
+    }
+
+    #[test]
+    fn plain_document_is_tagged() {
+        let d = crate::text::tests::sample();
+        let bytes = text(&d).unwrap();
+        assert!(bytes.starts_with(b"%PDF-"));
+        let s = String::from_utf8_lossy(&bytes);
+        assert!(s.contains("/StructTreeRoot") && s.contains("/MarkInfo") && s.contains("pdfuaid"));
+        assert!(s.contains("/Table") && s.contains("/TH"), "the table keeps its header cells");
+        assert!(s.contains("%%EOF"));
     }
 
     #[test]

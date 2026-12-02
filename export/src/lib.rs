@@ -5,8 +5,10 @@
 pub mod chart;
 mod docx;
 mod ooxml;
+pub mod pack;
 mod pdf;
 mod pptx;
+pub mod text;
 mod xlsx;
 
 use sachiva_core::report::{Cell, Report};
