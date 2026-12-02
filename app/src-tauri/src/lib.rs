@@ -8,6 +8,7 @@ mod calendar;
 mod clinic;
 mod data;
 mod focus;
+mod remind;
 mod review;
 mod share;
 mod sync;
@@ -24,10 +25,11 @@ use sachiva_core::dashboard::{self, Dashboard};
 use sachiva_core::jiff::tz::TimeZone;
 use sachiva_core::jiff::{SignedDuration, Timestamp};
 use sachiva_core::model::{Importance, Status, Task};
-use sachiva_core::reminders::{self, Reminder};
+use sachiva_core::reminders::{self, AckAction};
 use sachiva_core::store::{Store, Trashed};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
+#[cfg(mobile)]
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_sachiva_device::{AlarmAccess, DeviceExt, KeyStorage, from_hex, to_hex};
 
@@ -108,6 +110,7 @@ impl App {
         drop(inner);
         let _ = self.with(|s| {
             s.purge(now, TRASH_DAYS)?;
+            s.prune_reminder_acks(now)?;
             s.set("maintenance.day", &today)
         });
     }
@@ -295,7 +298,11 @@ fn suggest_priority(
 
 #[tauri::command]
 fn complete(app: AppHandle, state: State<App>, id: String) -> CommandResult<()> {
-    state.with(|s| s.complete(&id, Timestamp::now(), &state.tz))?;
+    let now = Timestamp::now();
+    let moment = remind::current(&state, &id, now);
+    state.with(|s| s.complete(&id, now, &state.tz))?;
+    // The reminder it answers goes quiet on every device.
+    remind::ack_current(&state, &id, moment, AckAction::Done, None);
     changed(&app);
     Ok(())
 }
@@ -353,12 +360,16 @@ fn snooze(app: AppHandle, state: State<App>, id: String, minutes: i64) -> Comman
         return Err("Snooze for between a minute and two weeks.".into());
     }
     let now = Timestamp::now();
+    let until = now + SignedDuration::from_mins(minutes);
+    let moment = remind::current(&state, &id, now);
     state.with(|s| {
         let mut t = s.task(&id)?;
-        t.snoozed_until = Some(now + SignedDuration::from_mins(minutes));
+        t.snoozed_until = Some(until);
         // Not an edit: keep updated_at so the quiet-after-edit rule is not reset.
         s.save(&t, now)
     })?;
+    // Every device stays quiet until then, even if the job is edited elsewhere meanwhile.
+    remind::ack_current(&state, &id, moment, AckAction::Snoozed, Some(until));
     changed(&app);
     Ok(())
 }
@@ -411,138 +422,7 @@ fn changed(app: &AppHandle) {
     share::poke(app);
     sync::poke(app);
     #[cfg(mobile)]
-    schedule_alarms(app);
-}
-
-/// Reminders due in `(from, to]`, at most one per task (the latest).
-#[cfg(desktop)]
-fn due_reminders(state: &App, from: Timestamp, to: Timestamp) -> Vec<Reminder> {
-    let settings = state.settings();
-    let Ok((tasks, levels)) = state.with(|s| Ok((s.tasks()?, s.priority_levels()?))) else { return Vec::new() };
-    let mut due: Vec<Reminder> = sachiva_core::priority::rank_with_levels(&tasks, to, &levels)
-        .into_iter()
-        .filter_map(|(t, p)| reminders::between(t, &p, from, to, &settings, &state.tz).pop())
-        .collect();
-    // Targets are not ranked; behind-pace nudges come separately, the latest per target.
-    let mut pace = targets::pace_reminders(state, from, to, &settings);
-    pace.extend(clinic::planned(state, from, to, &settings));
-    pace.sort_by_key(|r| r.at);
-    for r in pace.into_iter().rev() {
-        if !due.iter().any(|d| d.task_id == r.task_id) {
-            due.push(r);
-        }
-    }
-    due
-}
-
-#[cfg(desktop)]
-fn reminder_loop(app: AppHandle) {
-    std::thread::spawn(move || {
-        loop {
-            let state = app.state::<App>();
-            state.maintain();
-            let now = Timestamp::now();
-            let last: Option<Timestamp> = state.with(|s| s.get("reminders.lastTick")).ok().flatten();
-            // After a long time closed, catch up on the last day only, one per job.
-            let from = last.unwrap_or(now - SignedDuration::from_secs(60)).max(now - SignedDuration::from_hours(24));
-            for r in due_reminders(&state, from, now) {
-                let title = if r.urgent { format!("Urgent · {}", r.title) } else { r.title.clone() };
-                let _ = app.notification().builder().title(title).body(r.body).show();
-            }
-            // The optional Friday prompt: nothing when it is off.
-            if !worklog::friday_prompt(&state).between(from, now, &state.tz).is_empty() {
-                let (title, body) = worklog::friday_message(&state);
-                let _ = app.notification().builder().title(title).body(body).show();
-            }
-            let _ = state.with(|s| s.set("reminders.lastTick", &now));
-            std::thread::sleep(std::time::Duration::from_secs(30));
-        }
-    });
-}
-
-/// Android: hand the next days' reminders to the system as exact alarms.
-#[cfg(mobile)]
-fn schedule_alarms(app: &AppHandle) {
-    use tauri_plugin_notification::Schedule;
-    const DAYS: i64 = 3;
-    const MAX: usize = 400;
-    let state = app.state::<App>();
-    let now = Timestamp::now();
-    let settings = state.settings();
-    let Ok((tasks, levels)) = state.with(|s| Ok((s.tasks()?, s.priority_levels()?))) else { return };
-    let mut all: Vec<Reminder> = sachiva_core::priority::rank_with_levels(&tasks, now, &levels)
-        .into_iter()
-        .flat_map(|(t, p)| {
-            reminders::between(t, &p, now, now + SignedDuration::from_hours(24 * DAYS), &settings, &state.tz)
-        })
-        .collect();
-    all.extend(targets::pace_reminders(&state, now, now + SignedDuration::from_hours(24 * DAYS), &settings));
-    all.extend(clinic::planned(&state, now, now + SignedDuration::from_hours(24 * DAYS), &settings));
-    all.sort_by_key(|r| r.at);
-    all.truncate(MAX);
-
-    let old: Vec<i32> = state.with(|s| s.get("reminders.scheduled")).ok().flatten().unwrap_or_default();
-    let _ = app.notification().cancel(old);
-    let at = |t: Timestamp| time::OffsetDateTime::from_unix_timestamp(t.as_second()).ok();
-    let mut ids = Vec::new();
-    for (i, r) in all.iter().enumerate() {
-        let Some(date) = at(r.at) else { continue };
-        let id = 1000 + i as i32;
-        let mut b = app
-            .notification()
-            .builder()
-            .id(id)
-            .title(&r.title)
-            .body(&r.body)
-            .channel_id(if r.urgent { "urgent" } else { "reminders" })
-            .schedule(Schedule::At { date, repeating: false, allow_while_idle: true });
-        if r.urgent {
-            b = b.ongoing();
-        } else {
-            b = b.auto_cancel();
-        }
-        if b.show().is_ok() {
-            ids.push(id);
-        }
-    }
-    // The optional Friday prompt, planned up to a week ahead. Off means none.
-    if let Some(date) = worklog::friday_prompt(&state).next(now, &state.tz).and_then(at) {
-        let id = 998;
-        let (title, body) = worklog::friday_message(&state);
-        let shown = app
-            .notification()
-            .builder()
-            .id(id)
-            .title(title)
-            .body(body)
-            .channel_id("reminders")
-            .auto_cancel()
-            .schedule(Schedule::At { date, repeating: false, allow_while_idle: true })
-            .show();
-        if shown.is_ok() {
-            ids.push(id);
-        }
-    }
-    // Alarms are planned only a few days ahead: a nudge to open the app keeps them going.
-    let open_clinic_slot = state
-        .with(|s| Ok(s.clinic_slots()?.iter().any(|s| s.state == sachiva_core::clinic::SlotState::Open)))
-        .unwrap_or(false);
-    if (tasks.iter().any(|t| !t.is_done()) || open_clinic_slot)
-        && let Some(date) = at(now + SignedDuration::from_hours(24 * DAYS - 2))
-    {
-        let id = 999;
-        let _ = app
-            .notification()
-            .builder()
-            .id(id)
-            .title("Open Sachiva to keep reminders coming")
-            .body("Reminders are planned a few days ahead. Opening the app plans the next days.")
-            .channel_id("reminders")
-            .schedule(Schedule::At { date, repeating: false, allow_while_idle: true })
-            .show();
-        ids.push(id);
-    }
-    let _ = state.with(|s| s.set("reminders.scheduled", &ids));
+    remind::schedule_alarms(app);
 }
 
 #[cfg(mobile)]
@@ -664,7 +544,7 @@ pub fn run() {
                 {
                     let _ = w.hide();
                 }
-                reminder_loop(handle.clone());
+                remind::start(handle.clone());
             }
             #[cfg(mobile)]
             {
@@ -678,7 +558,8 @@ pub fn run() {
                 }
                 create_channels(&handle);
                 app.state::<App>().maintain();
-                schedule_alarms(&handle);
+                remind::schedule_alarms(&handle);
+                remind::start(&handle);
             }
             Ok(())
         })
@@ -691,13 +572,24 @@ pub fn run() {
                     let _ = window.hide();
                     sync::flush(window.app_handle());
                 }
-                tauri::WindowEvent::Focused(true) => sync::resumed(window.app_handle()),
+                tauri::WindowEvent::Focused(focused) => {
+                    remind::used();
+                    if *focused {
+                        sync::resumed(window.app_handle());
+                    }
+                }
                 _ => {}
             }
             #[cfg(mobile)]
             match event {
-                tauri::WindowEvent::Suspended => sync::flush(window.app_handle()),
-                tauri::WindowEvent::Resumed => sync::resumed(window.app_handle()),
+                tauri::WindowEvent::Suspended => {
+                    sync::flush(window.app_handle());
+                    remind::foreground(window.app_handle(), false);
+                }
+                tauri::WindowEvent::Resumed => {
+                    sync::resumed(window.app_handle());
+                    remind::foreground(window.app_handle(), true);
+                }
                 _ => {}
             }
         })
@@ -791,6 +683,10 @@ pub fn run() {
             check_text,
             get_settings,
             set_settings,
+            remind::reminder_device,
+            remind::set_reminder_device,
+            remind::recent_reminders,
+            remind::dismiss_reminder,
             setup_done,
             autostart,
             set_autostart,

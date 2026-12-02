@@ -781,15 +781,41 @@ pub fn start(app: &AppHandle) {
 /// Android has no tray; it sends when the app is suspended.
 #[cfg(desktop)]
 pub fn flush_before_exit(app: &AppHandle, limit: std::time::Duration) {
+    run_waiting(app, Run::Send, limit);
+}
+
+/// Before reminding after a gap (asleep, closed, offline): sync, waiting at
+/// most `limit`, so a reminder answered on another device stays quiet here.
+#[cfg(desktop)]
+pub fn sync_waiting(app: &AppHandle, limit: std::time::Duration) {
+    run_waiting(app, Run::Force, limit);
+}
+
+#[cfg(desktop)]
+fn run_waiting(app: &AppHandle, kind: Run, limit: std::time::Duration) {
     if !signed_in(app) {
         return;
     }
     let (tx, rx) = std::sync::mpsc::channel();
     let app = app.clone();
     std::thread::spawn(move || {
-        let _ = tx.send(background(&app, Run::Send));
+        let started = Instant::now();
+        let outcome = background(&app, kind);
+        record(&app, started, outcome);
+        let _ = tx.send(outcome);
     });
     let _ = rx.recv_timeout(limit);
+}
+
+/// Whether another device shares this data (signed in, and another device
+/// has synced). Only then does "Remind on this device" matter.
+pub fn other_devices(app: &AppHandle) -> bool {
+    if !signed_in(app) {
+        return false;
+    }
+    let Ok(store) = open_store(app) else { return false };
+    let me = store.device_id().to_string();
+    bridge::devices(&store).is_ok_and(|d| d.iter().any(|d| d.id != me))
 }
 
 // ---- Commands ----
@@ -1187,6 +1213,8 @@ pub async fn sync_sign_out(app: AppHandle) -> CommandResult<SyncView> {
     .await
 }
 
+#[cfg(test)]
+mod reminder_tests;
 #[cfg(test)]
 mod testkit;
 #[cfg(test)]

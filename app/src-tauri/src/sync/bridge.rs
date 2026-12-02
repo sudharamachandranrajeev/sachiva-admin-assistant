@@ -381,7 +381,7 @@ impl Bridge {
     ///
     /// A kept edit is dropped when there is nothing left to choose: it is
     /// the same as the record now, it belongs to no Sachiva record (the
-    /// shared work-log row), it is a milestone (the earliest one is kept
+    /// shared work-log row), it is a reminder answer, it is a milestone (the earliest one is kept
     /// instead), or it is a booking whose clash was just settled.
     pub fn review(&self, store: &mut Store, sync: &SyncStore) -> Result<(), SyncError> {
         let held: Vec<(String, String)> =
@@ -394,7 +394,8 @@ impl Bridge {
             st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?
         };
         for k in sync.kept_edits()? {
-            let Some(e) = entity(&k.table) else {
+            // Nothing to choose for a reminder answer: the newer one stands.
+            let Some(e) = entity(&k.table).filter(|e| *e != "reminder_ack") else {
                 sync.dismiss_kept(&k)?;
                 continue;
             };

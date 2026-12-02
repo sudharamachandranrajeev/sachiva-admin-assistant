@@ -137,6 +137,9 @@ fn one_of_everything(d: &Device) -> Task {
     s.log_done("Filled 14 of 16 ENT cancellation slots", &UTC, now()).unwrap();
     s.set("reminders.settings", &sachiva_core::reminders::Settings { weekends: true, ..Default::default() }).unwrap();
     s.set(sachiva_core::worklog::friday::TAKEN_KEY, &now()).unwrap();
+    let ack =
+        sachiva_core::reminders::Ack::new(&t.id, now(), sachiva_core::reminders::AckAction::Dismissed, None, now());
+    s.ack_reminder(&ack).unwrap();
     // No simple call makes these: they arrive as from another device, and
     // "Merge" sends them on.
     let learned = Learned { key: "fill|slots".into(), examples: 1, ..Default::default() };

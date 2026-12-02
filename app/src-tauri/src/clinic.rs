@@ -4,7 +4,6 @@ use crate::{App, CommandResult, changed, sync};
 use sachiva_core::{
     clinic::{self, Candidate, Clash, ClashKind, ContactInput, Entry, EntryState, Pairing, Slot, SlotState, Summary},
     jiff::{Timestamp, civil::Date, tz::TimeZone},
-    reminders::{Reminder, Settings},
     store,
     waitlist::WaitList,
 };
@@ -248,19 +247,4 @@ pub fn close_clinic_slot(
     // not after the usual quiet pause.
     sync::soon(&app);
     Ok(())
-}
-
-pub fn planned(state: &App, from: Timestamp, to: Timestamp, settings: &Settings) -> Vec<Reminder> {
-    state
-        .with(|s| {
-            let lists = s.waitlists()?;
-            Ok(s.clinic_slots()?
-                .iter()
-                .flat_map(|slot| {
-                    let name = lists.iter().find(|l| l.id == slot.list_id).map_or("Clinic", |l| l.name.as_str());
-                    clinic::reminders(slot, name, from, to, settings, &state.tz)
-                })
-                .collect())
-        })
-        .unwrap_or_default()
 }

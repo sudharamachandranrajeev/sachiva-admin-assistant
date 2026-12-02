@@ -2,10 +2,9 @@
 //! dashboard counters, the waiting-list screen and the report exports.
 
 use sachiva_core::counts::{self, Count, Progress};
+use sachiva_core::jiff::Timestamp;
 use sachiva_core::jiff::civil::Date;
-use sachiva_core::jiff::{SignedDuration, Timestamp};
 use sachiva_core::model::{Kind, Span, Task};
-use sachiva_core::reminders::{self, Reminder};
 use sachiva_core::report::{self, Report, ReportKind, Request};
 use sachiva_core::waitlist::{Figures, WaitList};
 use sachiva_export::Format;
@@ -175,19 +174,4 @@ pub async fn export_report(app: AppHandle, state: State<'_, App>, req: Request, 
     })();
     written.map_err(|e| format!("The report could not be saved there ({e})."))?;
     Ok(true)
-}
-
-/// "Behind on" nudges for repeating targets in `(from, to]`.
-pub fn pace_reminders(state: &App, from: Timestamp, to: Timestamp, s: &reminders::Settings) -> Vec<Reminder> {
-    // A month back covers the longest period a target counts over.
-    let since = from - SignedDuration::from_hours(24 * 32);
-    let Ok((tasks, all)) = state.with(|st| Ok((st.tasks()?, st.counts_since(since)?))) else { return Vec::new() };
-    tasks
-        .iter()
-        .filter(|t| !t.is_done())
-        .flat_map(|t| {
-            let mine: Vec<Count> = all.iter().filter(|c| c.task_id == t.id).cloned().collect();
-            reminders::pace(t, &mine, from, to, s, &state.tz)
-        })
-        .collect()
 }

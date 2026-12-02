@@ -161,12 +161,16 @@ pub fn set_friday_prompt(app: AppHandle, state: State<App>, prompt: Friday) -> C
 
 /// Opening Sachiva soon after a Friday prompt goes to the Work log, once.
 #[tauri::command]
-pub fn friday_opens_log(state: State<App>) -> CommandResult<bool> {
+pub fn friday_opens_log(app: AppHandle, state: State<App>) -> CommandResult<bool> {
     let now = Timestamp::now();
     let taken: Option<Timestamp> = state.with(|s| s.get(friday::TAKEN_KEY))?;
     match friday_prompt(&state).opens_log(now, taken, &state.tz) {
         Some(prompt) => {
+            // Answered: this week's prompt stops on every device.
             state.with(|s| s.set(friday::TAKEN_KEY, &prompt))?;
+            crate::sync::poke(&app);
+            #[cfg(mobile)]
+            crate::remind::schedule_alarms(&app);
             Ok(true)
         }
         None => Ok(false),

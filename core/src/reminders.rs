@@ -357,6 +357,19 @@ impl OnDevice {
     }
 }
 
+/// The Android notification id of a reminder moment: the same on every
+/// plan, so a moment answered on another device can be taken off the
+/// screen. Ids below 1000 are kept for the app's own notifications.
+pub fn alarm_id(task_id: &str, at: Timestamp) -> i32 {
+    // FNV-1a over the ack id.
+    let mut h: u32 = 0x811c_9dc5;
+    for b in ack_id(task_id, at).bytes() {
+        h ^= u32::from(b);
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    1000 + (h % (i32::MAX as u32 - 1000)) as i32
+}
+
 /// In use: the window has focus now, or had it in the last [`IN_USE_MIN`].
 pub fn in_use(focused: bool, last_used: Option<Timestamp>, now: Timestamp) -> bool {
     focused || last_used.is_some_and(|t| now.as_second() - t.as_second() <= IN_USE_MIN * 60)
@@ -529,6 +542,17 @@ mod tests {
         assert!(!in_use(false, Some(now - SignedDuration::from_mins(11)), now), "idle 11 min");
         assert!(!in_use(false, None, now));
         assert_eq!(serde_json::to_string(&WhenUsing).unwrap(), r#""whenUsing""#);
+    }
+
+    #[test]
+    fn alarm_ids_are_stable_and_clear_of_the_apps_own() {
+        let m = at("2026-11-04T15:00:00Z");
+        assert_eq!(alarm_id("job-1", m), alarm_id("job-1", m));
+        assert_ne!(alarm_id("job-1", m), alarm_id("job-1", m + SignedDuration::from_mins(10)));
+        assert_ne!(alarm_id("job-1", m), alarm_id("job-2", m));
+        for i in 0..2000 {
+            assert!(alarm_id(&format!("job-{i}"), m) >= 1000);
+        }
     }
 
     #[test]
