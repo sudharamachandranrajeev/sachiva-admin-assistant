@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.6.0]
 
 - Add **Log done**: one line about finished work from the Dashboard, or `done:` in quick capture. Entries save at once.
 - A rule reader on the device reads each entry: type of work, how many ("14 of 16", number words, ranges, £, %), outcome, time words and the skills it shows. No AI; nothing leaves the device.

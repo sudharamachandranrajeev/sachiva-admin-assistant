@@ -1,6 +1,6 @@
 [package]
 name = "sachiva"
-version = "0.5.0"
+version = "0.6.0"
 description = "Admin support desk: priorities, deadlines and reminders"
 license = "MIT"
 edition = "2024"
