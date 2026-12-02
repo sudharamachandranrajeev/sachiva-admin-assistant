@@ -1,0 +1,82 @@
+//! Work-log commands. Text passes the confidentiality checker before it is
+//! saved: with findings and no choice yet, nothing is saved and the findings
+//! go back so the user can mask them, keep the text as typed, or edit it.
+
+use crate::{App, CommandResult, changed};
+use sachiva_core::checker::Finding;
+use sachiva_core::jiff::Timestamp;
+use sachiva_core::worklog::{self, Catalogue, Choice, Entry};
+use serde::Serialize;
+use tauri::{AppHandle, State};
+
+/// The saved entry, or the checker's findings when nothing was saved.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogResult {
+    entry: Option<Entry>,
+    findings: Vec<Finding>,
+}
+
+fn screen(state: &App, text: &str, choice: Choice) -> Result<String, Vec<Finding>> {
+    let year = Timestamp::now().to_zoned(state.tz.clone()).year();
+    worklog::screen(text, choice, i32::from(year))
+}
+
+#[tauri::command]
+pub fn work_log(state: State<App>) -> CommandResult<Vec<Entry>> {
+    state.with(|s| s.work_log())
+}
+
+#[tauri::command]
+pub fn work_log_catalogue() -> Catalogue {
+    worklog::catalogue()
+}
+
+#[tauri::command]
+pub fn log_done(app: AppHandle, state: State<App>, text: String, choice: Option<Choice>) -> CommandResult<LogResult> {
+    let text = match screen(&state, &text, choice.unwrap_or_default()) {
+        Ok(text) => text,
+        Err(findings) => return Ok(LogResult { entry: None, findings }),
+    };
+    let entry = state.with(|s| s.log_done(&text, &state.tz, Timestamp::now()))?;
+    changed(&app);
+    Ok(LogResult { entry: Some(entry), findings: Vec::new() })
+}
+
+#[tauri::command]
+pub fn edit_work_log_text(
+    app: AppHandle,
+    state: State<App>,
+    id: String,
+    revision: u32,
+    text: String,
+    choice: Option<Choice>,
+) -> CommandResult<LogResult> {
+    let text = match screen(&state, &text, choice.unwrap_or_default()) {
+        Ok(text) => text,
+        Err(findings) => return Ok(LogResult { entry: None, findings }),
+    };
+    let entry = state.with(|s| s.edit_work_log_text(&id, revision, &text, &state.tz, Timestamp::now()))?;
+    changed(&app);
+    Ok(LogResult { entry: Some(entry), findings: Vec::new() })
+}
+
+#[tauri::command]
+pub fn fix_work_log(app: AppHandle, state: State<App>, entry: Entry) -> CommandResult<Entry> {
+    let entry = state.with(|s| s.fix_work_log(&entry, &state.tz, Timestamp::now()))?;
+    changed(&app);
+    Ok(entry)
+}
+
+#[tauri::command]
+pub fn archive_work_log(
+    app: AppHandle,
+    state: State<App>,
+    id: String,
+    revision: u32,
+    archived: bool,
+) -> CommandResult<Entry> {
+    let entry = state.with(|s| s.archive_work_log(&id, revision, archived, Timestamp::now()))?;
+    changed(&app);
+    Ok(entry)
+}

@@ -10,6 +10,7 @@ mod focus;
 mod targets;
 mod update;
 mod work;
+mod worklog;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -654,6 +655,12 @@ pub fn run() {
             focus::focus_sessions,
             focus::start_focus,
             focus::stop_focus,
+            worklog::work_log,
+            worklog::work_log_catalogue,
+            worklog::log_done,
+            worklog::edit_work_log_text,
+            worklog::fix_work_log,
+            worklog::archive_work_log,
             done_tasks,
             new_task,
             save_task,

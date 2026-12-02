@@ -92,6 +92,49 @@ export interface Finding {
   message: string
 }
 
+/** Work-log reading: the rule reader's guess, every part fixable. */
+export type Polarity = 'positive' | 'negative' | 'neutral'
+export type WorkLogField = 'activity' | 'quantity' | 'ofTotal' | 'unit' | 'competencies' | 'ksf' | 'day'
+export interface Reading {
+  activity: string
+  verb: string | null
+  object: string | null
+  quantity: number | null
+  quantityTo: number | null
+  ofTotal: number | null
+  all: boolean
+  unit: string | null
+  negated: boolean
+  outcome: string | null
+  polarity: Polarity
+  scope: string | null
+  scopeLevel: string | null
+  time: string | null
+  day: string | null
+  competencies: string[]
+  ksf: string[]
+  confidence: number
+  key: string
+  learned: boolean
+  more: Reading[]
+}
+export interface WorkLogEntry {
+  id: string
+  day: string
+  text: string
+  reading: Reading
+  userFixed: WorkLogField[]
+  archived: boolean
+  createdAt: string
+  updatedAt: string
+  revision: number
+}
+/** Check stops at findings; mask swaps them for [name] and so on; keep saves as typed. */
+export type LogChoice = 'check' | 'mask' | 'keep'
+export interface LogResult { entry: WorkLogEntry | null; findings: Finding[] }
+export interface Named { id: string; label: string }
+export interface WorkLogCatalogue { activities: Named[]; competencies: Named[]; ksf: Named[] }
+
 export interface Trashed {
   task: Task
   deletedAt: string
@@ -147,6 +190,7 @@ export interface BackupSummary {
   clinicSlots: number
   templates: number
   focusSessions: number
+  workLogEntries: number
   lastChange: string | null
 }
 
@@ -376,6 +420,14 @@ export const api = {
   focusSessions: () => invoke<FocusSession[]>('focus_sessions'),
   startFocus: (taskId: string) => invoke<FocusSession>('start_focus', { taskId }),
   stopFocus: (id: string) => invoke<FocusSession>('stop_focus', { id }),
+  workLog: () => invoke<WorkLogEntry[]>('work_log'),
+  workLogCatalogue: () => invoke<WorkLogCatalogue>('work_log_catalogue'),
+  logDone: (text: string, choice: LogChoice = 'check') => invoke<LogResult>('log_done', { text, choice }),
+  editWorkLogText: (id: string, revision: number, text: string, choice: LogChoice = 'check') =>
+    invoke<LogResult>('edit_work_log_text', { id, revision, text, choice }),
+  fixWorkLog: (entry: WorkLogEntry) => invoke<WorkLogEntry>('fix_work_log', { entry }),
+  archiveWorkLog: (id: string, revision: number, archived: boolean) =>
+    invoke<WorkLogEntry>('archive_work_log', { id, revision, archived }),
   doneTasks: () => invoke<Task[]>('done_tasks'),
   newTask: (title: string) => invoke<Task>('new_task', { title }),
   saveTask: (task: Task) => invoke<Task>('save_task', { task }),
