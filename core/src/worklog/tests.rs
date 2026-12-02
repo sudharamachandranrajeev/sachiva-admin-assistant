@@ -310,6 +310,7 @@ fn learned_corrections_apply_to_the_same_verb_and_unit() {
             competencies: Some(vec![Competency::Teamwork]),
             ksf: None,
             examples: 1,
+            extra: Default::default(),
         },
     );
     let next = read("Sorted 9 post bags for site B", today(), &learned);

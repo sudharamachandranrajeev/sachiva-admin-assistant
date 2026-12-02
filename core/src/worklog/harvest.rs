@@ -271,6 +271,7 @@ mod tests {
             title: "Validate the ortho list".into(),
             started_at: at("2026-11-04T13:00:00Z"),
             ended_at: Some(at("2026-11-04T14:20:00Z")),
+            extra: Default::default(),
         }];
         let got = get(
             Known { tasks: &tasks, slots: &slots, lists: std::slice::from_ref(&list), focus: &focus },
@@ -322,6 +323,7 @@ mod tests {
             title: "Filing".into(),
             started_at: at("2026-11-04T13:00:00Z"),
             ended_at: Some(at("2026-11-04T13:04:00Z")),
+            extra: Default::default(),
         };
         let used: HashSet<String> = [format!("task:{}", taken.id), format!("slot:{}", slots[0].id)].into();
         let got = get(Known { tasks: &tasks, slots: &slots, lists: &[], focus: &[short] }, &used);

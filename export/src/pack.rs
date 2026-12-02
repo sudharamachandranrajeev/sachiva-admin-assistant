@@ -190,6 +190,7 @@ mod tests {
             created_at: at,
             updated_at: at,
             revision: 1,
+            extra: Default::default(),
         }
     }
 
@@ -214,6 +215,7 @@ mod tests {
             my_band: "Band 3".into(),
             aiming_for: "Band 4".into(),
             next_band: [("ik3".to_owned(), "Lead a validation round".to_owned())].into(),
+            extra: Default::default(),
         };
         let d = document(&sample(&bands), date(2026, 11, 4));
         let m = markdown(&d);
@@ -279,6 +281,7 @@ mod tests {
             my_band: "Band 3".into(),
             aiming_for: "Band 4".into(),
             next_band: [("ik3".to_owned(), "Lead a validation round".to_owned())].into(),
+            extra: Default::default(),
         };
         let mut d = document(&sample(&bands), date(2026, 11, 4));
         d.screen(2026);

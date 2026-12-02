@@ -12,8 +12,11 @@ pub struct CalendarItem {
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Imported {
+pub(super) struct Imported {
     task_id: String,
+    /// Fields written by a newer Sachiva, kept so saving here does not drop them.
+    #[serde(flatten)]
+    extra: crate::model::Extra,
 }
 
 #[derive(Debug, Serialize)]
@@ -70,7 +73,7 @@ impl Store {
                     group,
                     "calendar_import",
                     &item.uid,
-                    &Imported { task_id: task.id },
+                    &Imported { task_id: task.id, extra: Default::default() },
                     "import calendar",
                     now,
                 )?;

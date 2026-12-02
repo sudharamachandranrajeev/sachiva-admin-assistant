@@ -36,6 +36,9 @@ pub struct WaitList {
     pub target_weeks: Option<u16>,
     #[serde(default)]
     pub archived: bool,
+    /// Fields written by a newer Sachiva, kept so saving here does not drop them.
+    #[serde(flatten)]
+    pub extra: crate::model::Extra,
 }
 
 impl WaitList {
@@ -49,6 +52,7 @@ impl WaitList {
             bands: DEFAULT_BANDS.to_vec(),
             target_weeks: None,
             archived: false,
+            extra: Default::default(),
         }
     }
 
@@ -109,6 +113,9 @@ pub struct Figures {
     pub longest_weeks: Option<u32>,
     #[serde(default)]
     pub note: String,
+    /// Fields written by a newer Sachiva, kept so saving here does not drop them.
+    #[serde(flatten)]
+    pub extra: crate::model::Extra,
 }
 
 impl Figures {
@@ -124,6 +131,7 @@ impl Figures {
             bands: vec![None; bands],
             longest_weeks: None,
             note: String::new(),
+            extra: Default::default(),
         }
     }
 

@@ -37,6 +37,9 @@ pub struct Entry {
     pub revision: u32,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    /// Fields written by a newer Sachiva, kept so saving here does not drop them.
+    #[serde(flatten)]
+    pub extra: crate::model::Extra,
 }
 
 impl Entry {
@@ -55,6 +58,7 @@ impl Entry {
             revision: 0,
             created_at: now,
             updated_at: now,
+            extra: Default::default(),
         }
     }
 
@@ -125,6 +129,9 @@ pub struct Slot {
     pub revision: u32,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    /// Fields written by a newer Sachiva, kept so saving here does not drop them.
+    #[serde(flatten)]
+    pub extra: crate::model::Extra,
 }
 
 impl Slot {
@@ -140,6 +147,7 @@ impl Slot {
             revision: 0,
             created_at: now,
             updated_at: now,
+            extra: Default::default(),
         }
     }
 

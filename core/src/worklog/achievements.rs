@@ -76,6 +76,9 @@ pub struct Milestone {
     /// The entry's words when it was crossed (already checked and masked).
     pub entry_text: String,
     pub unlocked_at: Timestamp,
+    /// Fields written by a newer Sachiva, kept so saving here does not drop them.
+    #[serde(flatten)]
+    pub extra: crate::model::Extra,
 }
 
 /// Progress towards the next milestone of one kind: "38 of 50 cancellation
@@ -245,6 +248,7 @@ pub fn reached(entries: &[Entry], at: Timestamp) -> Vec<Milestone> {
                         entry_id: e.id.clone(),
                         entry_text: e.text.clone(),
                         unlocked_at: at,
+                        extra: Default::default(),
                     });
                 }
             };
@@ -547,6 +551,7 @@ mod tests {
             created_at: created,
             updated_at: created,
             revision: 1,
+            extra: Default::default(),
         }
     }
 

@@ -344,6 +344,7 @@ mod tests {
             created_at: at,
             updated_at: at,
             revision: 1,
+            extra: Default::default(),
         }
     }
 

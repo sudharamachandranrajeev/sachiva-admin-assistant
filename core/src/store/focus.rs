@@ -10,6 +10,9 @@ pub struct FocusSession {
     pub title: String,
     pub started_at: Timestamp,
     pub ended_at: Option<Timestamp>,
+    /// Fields written by a newer Sachiva, kept so saving here does not drop them.
+    #[serde(flatten)]
+    pub extra: crate::model::Extra,
 }
 
 impl Store {
@@ -42,6 +45,7 @@ impl Store {
                 title: task.title,
                 started_at: now,
                 ended_at: None,
+                extra: Default::default(),
             };
             records::put(tx, group, "focus", &session.id, &session, "start focus", now)?;
             Ok(session)

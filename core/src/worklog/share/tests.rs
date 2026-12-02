@@ -32,6 +32,7 @@ fn entry(n: usize, day: Date, text: &str) -> Entry {
         created_at: created,
         updated_at: created,
         revision: 1,
+        extra: Default::default(),
     }
 }
 
@@ -93,7 +94,7 @@ fn stories(entries: &[Entry]) -> Vec<Story> {
 fn bands() -> Bands {
     let mut next_band = BTreeMap::new();
     next_band.insert("core1".into(), "Private note: lead the team brief".into());
-    Bands { my_band: "Band 3".into(), aiming_for: "Band 4".into(), next_band }
+    Bands { my_band: "Band 3".into(), aiming_for: "Band 4".into(), next_band, extra: Default::default() }
 }
 
 fn message(entries: &[Entry]) -> Message {

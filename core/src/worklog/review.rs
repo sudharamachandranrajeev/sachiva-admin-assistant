@@ -83,6 +83,9 @@ pub struct Bands {
     pub aiming_for: String,
     /// KSF id to the user's note.
     pub next_band: BTreeMap<String, String>,
+    /// Fields written by a newer Sachiva, kept so saving here does not drop them.
+    #[serde(flatten)]
+    pub extra: crate::model::Extra,
 }
 
 impl Bands {
@@ -233,6 +236,7 @@ mod tests {
             created_at: at,
             updated_at: at,
             revision: 1,
+            extra: Default::default(),
         }
     }
 
@@ -288,6 +292,7 @@ mod tests {
             my_band: "Band 3".into(),
             aiming_for: "Band 4".into(),
             next_band: [("ik3".to_owned(), "Lead a validation round".to_owned())].into(),
+            extra: Default::default(),
         };
         let (from, to) = last_year(date(2026, 11, 4));
         assert_eq!((from, to), (date(2025, 11, 5), date(2026, 11, 4)));
@@ -320,6 +325,7 @@ mod tests {
             aiming_for: String::new(),
             next_band: [("ik1".to_owned(), " ".to_owned()), ("core1".to_owned(), " Talk to the team ".to_owned())]
                 .into(),
+            extra: Default::default(),
         }
         .tidy()
         .unwrap();

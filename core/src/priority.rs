@@ -23,6 +23,9 @@ pub struct PriorityLevel {
 pub struct PriorityConfig {
     pub revision: u32,
     pub levels: Vec<PriorityLevel>,
+    /// Fields written by a newer Sachiva, kept so saving here does not drop them.
+    #[serde(flatten)]
+    pub extra: crate::model::Extra,
 }
 
 impl Default for PriorityConfig {
@@ -37,7 +40,7 @@ impl Default for PriorityConfig {
         .into_iter()
         .map(|(id, label)| PriorityLevel { id: id.into(), label: label.into() })
         .collect();
-        Self { revision: 0, levels }
+        Self { revision: 0, levels, extra: Default::default() }
     }
 }
 impl PriorityConfig {

@@ -319,6 +319,9 @@ pub struct Learned {
     pub ksf: Option<Vec<String>>,
     /// How many corrections went into it.
     pub examples: u32,
+    /// Fields written by a newer Sachiva, kept so saving here does not drop them.
+    #[serde(flatten)]
+    pub extra: crate::model::Extra,
 }
 
 /// The parts of an entry the user corrected. Reading the text again keeps them.
@@ -355,6 +358,9 @@ pub struct Entry {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub revision: u32,
+    /// Fields written by a newer Sachiva, kept so saving here does not drop them.
+    #[serde(flatten)]
+    pub extra: crate::model::Extra,
 }
 
 /// What to do when the confidentiality checker finds something.

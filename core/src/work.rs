@@ -195,6 +195,9 @@ pub struct Template {
     pub task: Task,
     pub archived: bool,
     pub revision: u32,
+    /// Fields written by a newer Sachiva, kept so saving here does not drop them.
+    #[serde(flatten)]
+    pub extra: crate::model::Extra,
 }
 
 impl Template {

@@ -17,10 +17,13 @@ use crate::worklog::{self, Entry, Field, Learned, MAX_QUANTITY, MAX_TEXT, Offer,
 /// An "Add to log?" item the user hid. It is never offered again.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Dismissed {
+pub(super) struct Dismissed {
     id: String,
     offer: String,
     at: Timestamp,
+    /// Fields written by a newer Sachiva, kept so saving here does not drop them.
+    #[serde(flatten)]
+    extra: crate::model::Extra,
 }
 
 /// Items already in an entry (archived ones too) or hidden.
@@ -58,10 +61,13 @@ fn clean_text(text: &str) -> Result<String> {
 /// A gap suggestion the user dismissed, hidden until `until`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Snoozed {
+pub(super) struct Snoozed {
     id: String,
     until: Date,
     at: Timestamp,
+    /// Fields written by a newer Sachiva, kept so saving here does not drop them.
+    #[serde(flatten)]
+    extra: crate::model::Extra,
 }
 
 fn snoozed_map(conn: &Connection) -> Result<HashMap<String, Date>> {
@@ -196,6 +202,7 @@ impl Store {
                 created_at: now,
                 updated_at: now,
                 revision: 1,
+                extra: Default::default(),
             };
             records::put(tx, group, "work_log", &entry.id, &entry, "log done", now)?;
             unlock(tx, group, "log done", now)?;
@@ -375,6 +382,7 @@ impl Store {
                 created_at: now,
                 updated_at: now,
                 revision: 1,
+                extra: Default::default(),
             };
             records::put(tx, group, "work_log", &entry.id, &entry, "add suggestion to log", now)?;
             unlock(tx, group, "add suggestion to log", now)?;
@@ -387,7 +395,7 @@ impl Store {
         let offer = self.offer(id, tz, now)?;
         self.change(|tx, group| {
             for item in &offer.items {
-                let d = Dismissed { id: item.clone(), offer: offer.id.clone(), at: now };
+                let d = Dismissed { id: item.clone(), offer: offer.id.clone(), at: now, extra: Default::default() };
                 records::put(tx, group, "work_log_dismissed", item, &d, "hide log suggestion", now)?;
             }
             Ok(())
@@ -425,7 +433,7 @@ impl Store {
             .checked_add(jiff::ToSpan::days(achievements::SNOOZE_DAYS))
             .map_err(|_| Error::Invalid("That date is out of range.".into()))?;
         self.change(|tx, group| {
-            let s = Snoozed { id: id.to_owned(), until, at: now };
+            let s = Snoozed { id: id.to_owned(), until, at: now, extra: Default::default() };
             records::put(tx, group, "work_log_snoozed", id, &s, "dismiss log suggestion", now)
         })
     }

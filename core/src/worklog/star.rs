@@ -119,6 +119,9 @@ pub struct Story {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub revision: u32,
+    /// Fields written by a newer Sachiva, kept so saving here does not drop them.
+    #[serde(flatten)]
+    pub extra: crate::model::Extra,
 }
 
 impl Story {
@@ -676,6 +679,7 @@ impl Draft {
             created_at: now,
             updated_at: now,
             revision: 1,
+            extra: Default::default(),
         };
         s.tidy();
         s
@@ -802,6 +806,7 @@ mod tests {
             created_at: at,
             updated_at: at,
             revision: 1,
+            extra: Default::default(),
         }
     }
 

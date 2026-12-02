@@ -14,8 +14,14 @@ impl Store {
         }
         let task = self.task(task_id)?;
         task.validate().map_err(Error::Invalid)?;
-        let template =
-            Template { id: uuid::Uuid::now_v7().to_string(), name: name.into(), task, archived: false, revision: 1 };
+        let template = Template {
+            id: uuid::Uuid::now_v7().to_string(),
+            name: name.into(),
+            task,
+            archived: false,
+            revision: 1,
+            extra: Default::default(),
+        };
         self.change(|tx, group| records::put(tx, group, "template", &template.id, &template, "create template", now))?;
         Ok(template)
     }

@@ -31,6 +31,9 @@ pub struct Settings {
     pub work_start: Time,
     pub work_end: Time,
     pub weekends: bool,
+    /// Fields written by a newer Sachiva, kept so saving here does not drop them.
+    #[serde(flatten)]
+    pub extra: crate::model::Extra,
 }
 
 impl Default for Settings {
@@ -43,6 +46,7 @@ impl Default for Settings {
             work_start: Time::constant(8, 0, 0, 0),
             work_end: Time::constant(18, 0, 0, 0),
             weekends: false,
+            extra: Default::default(),
         }
     }
 }
