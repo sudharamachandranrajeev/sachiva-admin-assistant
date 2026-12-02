@@ -1,16 +1,16 @@
-//! Brahma sync, for one row only: Settings > Sync signs in to a Brahma
-//! account (or joins it from another device with a pairing link), and
-//! Sachiva then keeps the shared table `bridge_work_log` up to date with the
-//! work-log message that Udyoga and Vidya read. Sachiva's own jobs do not
-//! sync. Nothing happens until the user signs in.
+//! Brahma sync: Settings > Sync signs in to a Brahma account (or joins it
+//! from another device with a pairing link). Sachiva then keeps all its
+//! records in step with the account's other devices ([`bridge`]), and the
+//! shared table `bridge_work_log` up to date with the work-log message that
+//! Udyoga and Vidya read. Nothing happens until the user signs in.
 //!
 //! The session and the sync data key live in the OS keyring, like the
 //! database key. Where there is no keyring (Android, or a desktop without
 //! one) they are kept in `sync.db`, encrypted with the database key, which
-//! the keyring or the Android Keystore protects. The synced row lives in
+//! the keyring or the Android Keystore protects. The synced rows live in
 //! `sync.db` too.
 //!
-//! The checker runs over the whole message again before each write.
+//! The checker runs over the whole work-log message again before each write.
 
 use std::sync::{Mutex, MutexGuard};
 
@@ -19,7 +19,7 @@ use brahma_sync::pairing::JoinTicket;
 use brahma_sync::{Account, SecretStore, SyncError, SyncStore, Tables};
 use sachiva_core::jiff::Timestamp;
 use sachiva_core::rusqlite::{Connection, OptionalExtension, params};
-use sachiva_core::store::open_keyed;
+use sachiva_core::store::{Store, open_keyed};
 use sachiva_core::worklog::share::{self, COLUMN_LOG, COLUMN_SOURCE, COLUMN_UPDATED, Message, ROW_ID, SOURCE, TABLE};
 use sachiva_core::worklog::star::Located;
 use serde::Serialize;
@@ -28,6 +28,10 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_sachiva_device::DeviceExt;
 
 use crate::{App, CommandResult, err};
+
+pub mod bridge;
+
+use bridge::{Bridge, Staged};
 
 const SYNC_FILE: &str = "sync.db";
 /// The app name Brahma sync files its secrets under: `sachiva.sync.dek`.
@@ -105,9 +109,9 @@ impl<K: Keyring> SecretStore for DeviceSecrets<K> {
     }
 }
 
-/// Sachiva keeps and writes only the work-log row.
+/// The tables Sachiva keeps and writes: see [`bridge::tables`].
 pub fn tables() -> Tables {
-    Tables::new(&[], &[TABLE])
+    bridge::tables()
 }
 
 /// "2026-11-30T09:00:00Z".
@@ -134,12 +138,13 @@ pub fn stage(store: &mut SyncStore, msg: &Message, now: Timestamp) -> Result<Res
     Ok(Ok(true))
 }
 
-/// What one push did.
+/// What one sync did with the work-log row.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Pushed {
     /// Not signed in: nothing was written or sent.
     NotSignedIn,
-    /// The checker found something: nothing was written or sent.
+    /// The checker found something in the work-log message: the row was
+    /// not written. Sachiva's own records still synced.
     Held(usize),
     /// The row already held this message and nothing was waiting: the
     /// server was not asked.
@@ -148,17 +153,59 @@ pub enum Pushed {
     Synced { wrote: bool },
 }
 
-/// Write the work-log row and sync, only when signed in. Without `force`
+/// What one sync did.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Cycle {
+    pub pushed: Pushed,
+    /// Whether the server was asked.
+    pub synced: bool,
+    /// Records from other devices written into the store.
+    pub applied: usize,
+    /// Records from other devices held back (made by a newer Sachiva).
+    pub held: usize,
+}
+
+impl Cycle {
+    fn not_signed_in() -> Cycle {
+        Cycle { pushed: Pushed::NotSignedIn, synced: false, applied: 0, held: 0 }
+    }
+}
+
+/// The store, as the sync cycle reaches it: a short lock each time, never
+/// held while the server is asked.
+pub trait Local {
+    fn local<T>(&self, f: impl FnOnce(&mut Store) -> Result<T, SyncError>) -> Result<T, SyncError>;
+}
+
+impl Local for App {
+    fn local<T>(&self, f: impl FnOnce(&mut Store) -> Result<T, SyncError>) -> Result<T, SyncError> {
+        let mut inner = self.inner.lock().map_err(|e| SyncError::Message(e.to_string()))?;
+        let store = inner
+            .store
+            .as_mut()
+            .ok_or_else(|| SyncError::Message("Sachiva is locked: enter your recovery key first.".into()))?;
+        f(store)
+    }
+}
+
+fn store_err(e: sachiva_core::store::Error) -> SyncError {
+    SyncError::Message(e.to_string())
+}
+
+/// Sync records and the work-log row, only when signed in. Without `force`
 /// the server is asked only when there is something to send.
+#[allow(clippy::too_many_arguments)]
 pub fn push<S: SecretStore>(
     account: &mut Account<S>,
+    local: &impl Local,
+    bridge: &Bridge,
     store: &mut SyncStore,
     msg: &Message,
     now: Timestamp,
     force: bool,
-) -> Result<Pushed, SyncError> {
+) -> Result<Cycle, SyncError> {
     let signed_in = account.signed_in()?;
-    push_with(signed_in, store, msg, now, force, |store| {
+    push_with(signed_in, local, bridge, store, msg, now, force, |store| {
         if let Some(mut engine) = account.engine(store)? {
             engine.run()?;
         }
@@ -168,26 +215,50 @@ pub fn push<S: SecretStore>(
 
 /// [`push`] with the sync step given: the server in the app, an in-memory
 /// one in tests.
+///
+/// 1. The store queues with this device's sync id from now on.
+/// 2. Queued records and the work-log row go into `sync.db`.
+/// 3. The server is asked (pull, then push), if there is anything to send
+///    or `force`.
+/// 4. Queued records leave the store's queue once the server holds them.
+/// 5. Records other devices sent are written into the store, even when
+///    step 3 failed part-way (each pulled batch is kept as it arrives).
+#[allow(clippy::too_many_arguments)]
 pub fn push_with(
     signed_in: bool,
+    local: &impl Local,
+    bridge: &Bridge,
     store: &mut SyncStore,
     msg: &Message,
     now: Timestamp,
     force: bool,
     sync: impl FnOnce(&mut SyncStore) -> Result<(), SyncError>,
-) -> Result<Pushed, SyncError> {
+) -> Result<Cycle, SyncError> {
     if !signed_in {
-        return Ok(Pushed::NotSignedIn);
+        return Ok(Cycle::not_signed_in());
     }
-    let wrote = match stage(store, msg, now)? {
-        Ok(w) => w,
-        Err(found) => return Ok(Pushed::Held(found.len())),
+    let staged: Staged = local.local(|s| {
+        s.set_device_id(store.device_id()).map_err(store_err)?;
+        if !s.sync_enabled().map_err(store_err)? {
+            s.set_sync_enabled(true).map_err(store_err)?;
+        }
+        bridge.stage(s, store)
+    })?;
+    let log = stage(store, msg, now)?;
+    let wrote = *log.as_ref().unwrap_or(&false);
+    let ask = force || wrote || staged.wrote > 0 || store.pending()? > 0;
+    let result = if ask { sync(store) } else { Ok(()) };
+    if result.is_ok() {
+        local.local(|s| Bridge::sent(s, store, &staged))?;
+    }
+    let applied = local.local(|s| bridge.apply(s, store))?;
+    result?;
+    let pushed = match log {
+        Err(found) => Pushed::Held(found.len()),
+        Ok(_) if !ask => Pushed::Unchanged,
+        Ok(wrote) => Pushed::Synced { wrote },
     };
-    if !wrote && !force && store.pending()? == 0 {
-        return Ok(Pushed::Unchanged);
-    }
-    sync(store)?;
-    Ok(Pushed::Synced { wrote })
+    Ok(Cycle { pushed, synced: ask, applied: applied.applied, held: applied.held })
 }
 
 type DeviceAccount = Account<DeviceSecrets<DeviceKeyring>>;
@@ -250,11 +321,19 @@ fn db_key(app: &AppHandle) -> CommandResult<[u8; 32]> {
 
 fn sync_db(app: &AppHandle) -> CommandResult<Connection> {
     let key = db_key(app)?;
-    open_keyed(&app.state::<App>().dir.join(SYNC_FILE), &key).map_err(err)
+    let conn = open_keyed(&app.state::<App>().dir.join(SYNC_FILE), &key).map_err(err)?;
+    // The sync client and the bridge each have a connection.
+    conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(err)?;
+    Ok(conn)
 }
 
 fn open_store(app: &AppHandle) -> CommandResult<SyncStore> {
     SyncStore::open(sync_db(app)?, tables()).map_err(err)
+}
+
+/// The bridge, on its own connection. Open the sync store first.
+fn open_bridge(app: &AppHandle) -> CommandResult<Bridge> {
+    Bridge::open(sync_db(app)?, env!("CARGO_PKG_VERSION")).map_err(err)
 }
 
 impl SyncInner {
@@ -291,6 +370,8 @@ pub struct SyncView {
     last_error: Option<String>,
     /// Changes waiting to be sent.
     pending: i64,
+    /// Records from other devices held back: made by a newer Sachiva.
+    held: usize,
 }
 
 fn view(app: &AppHandle, s: &mut SyncInner) -> CommandResult<SyncView> {
@@ -307,6 +388,7 @@ fn view(app: &AppHandle, s: &mut SyncInner) -> CommandResult<SyncView> {
         last_sync: store.local_setting(LAST_SYNC).ok().flatten(),
         last_error: s.last_error.clone(),
         pending: store.pending().unwrap_or(0),
+        held: open_bridge(app).and_then(|b| b.held().map_err(err)).map(|h| h.len()).unwrap_or(0),
     })
 }
 
@@ -330,22 +412,30 @@ pub fn signed_in(app: &AppHandle) -> bool {
 /// Push this message. Errors and held messages are kept for the status line.
 pub fn run(app: &AppHandle, msg: &Message, force: bool) -> CommandResult<Pushed> {
     let mut store = open_store(app)?;
+    let bridge = open_bridge(app)?;
     let mut s = sync_state(app)?;
-    let result = push(s.account(app)?, &mut store, msg, Timestamp::now(), force);
+    let state = app.state::<App>();
+    let result = push(s.account(app)?, state.inner(), &bridge, &mut store, msg, Timestamp::now(), force);
     match &result {
-        Ok(Pushed::Synced { .. }) => {
-            let _ = store.set_local_setting(LAST_SYNC, &iso(Timestamp::now()));
-            s.last_error = None;
+        Ok(c) => {
+            if c.synced {
+                let _ = store.set_local_setting(LAST_SYNC, &iso(Timestamp::now()));
+            }
+            s.last_error = match c.pushed {
+                Pushed::Held(n) => Some(format!(
+                    "Work log not shared: the checker found {n} thing(s) that may identify someone. It did not leave Sachiva."
+                )),
+                Pushed::NotSignedIn => s.last_error.take(),
+                _ => None,
+            };
         }
-        Ok(Pushed::Held(n)) => {
-            s.last_error = Some(format!(
-                "Not sent: the checker found {n} thing(s) that may identify someone. Nothing left Sachiva."
-            ))
-        }
-        Ok(Pushed::NotSignedIn | Pushed::Unchanged) => {}
         Err(e) => s.last_error = Some(e.to_string()),
     }
-    result.map_err(err)
+    drop(s);
+    if result.as_ref().is_ok_and(|c| c.applied > 0) {
+        crate::changed(app);
+    }
+    result.map(|c| c.pushed).map_err(err)
 }
 
 /// Build the message now and push it, asking the server even when nothing
@@ -472,14 +562,18 @@ pub async fn sync_now(app: AppHandle) -> CommandResult<SyncView> {
 }
 
 /// Sign out: forget the session and key on this device, and the synced
-/// row. The account and the other devices keep theirs.
+/// rows. The account and the other devices keep theirs; records made here
+/// from now on stay here.
 #[tauri::command]
 pub async fn sync_sign_out(app: AppHandle) -> CommandResult<SyncView> {
     blocking(app, |app| {
         let mut store = open_store(app)?;
         let mut s = sync_state(app)?;
         s.account(app)?.sign_out().map_err(err)?;
+        // Changes made from now stay on this device.
+        let _ = app.state::<App>().local(|st| st.set_sync_enabled(false).map_err(store_err));
         store.reset().map_err(err)?;
+        open_bridge(app)?.reset().map_err(err)?;
         s.ticket = None;
         s.needs_recovery = false;
         s.last_error = None;
@@ -489,5 +583,7 @@ pub async fn sync_sign_out(app: AppHandle) -> CommandResult<SyncView> {
     .await
 }
 
+#[cfg(test)]
+mod testkit;
 #[cfg(test)]
 mod tests;

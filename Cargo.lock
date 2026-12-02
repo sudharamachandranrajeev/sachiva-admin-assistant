@@ -3998,6 +3998,7 @@ dependencies = [
  "tauri-plugin-sachiva-device",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "tempfile",
  "time",
  "webpki-root-certs",
 ]

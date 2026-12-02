@@ -402,6 +402,8 @@ export interface SyncStatus {
   lastSync: string | null
   lastError: string | null
   pending: number
+  /** Records from other devices held back: made by a newer Sachiva. */
+  held: number
 }
 
 export interface SyncLinkDone {
