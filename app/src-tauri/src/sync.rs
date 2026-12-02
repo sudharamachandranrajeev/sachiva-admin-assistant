@@ -1486,4 +1486,6 @@ mod testkit;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod upgrade_tests;
+#[cfg(test)]
 mod wiring_tests;

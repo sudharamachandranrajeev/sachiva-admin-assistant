@@ -1018,3 +1018,61 @@ fn an_edit_made_while_a_sync_waits_on_the_server_is_not_lost() {
         "a's edit vanished: now {notes:?}, listed {listed:?}"
     );
 }
+
+#[test]
+fn three_devices_with_one_older_app_converge_once_it_updates() {
+    let server = Mem::default();
+    let (mut a, mut b) = (Device::at(FULL_SYNC_SINCE), Device::at(FULL_SYNC_SINCE));
+    let mut old = Device::at("0.5.9");
+    settle(&mut [&mut a, &mut b, &mut old], &server);
+    assert_eq!(old.cycle(&server, true).pushed, Pushed::Outdated(FULL_SYNC_SINCE.into()));
+
+    // Everyone writes; the older app also completes a job the others made.
+    let shared = Task::new("Order gloves", now());
+    a.store.borrow_mut().save(&shared, now()).unwrap();
+    a.cycle(&server, false);
+    b.store.borrow_mut().save(&Task::new("Scan letters", now()), now()).unwrap();
+    b.cycle(&server, false);
+    let mine = Task::new("Book interpreter", now());
+    old.store.borrow_mut().save(&mine, now()).unwrap();
+    let batches = server.batches();
+    let c = old.cycle(&server, true);
+    assert_eq!(c.pushed, Pushed::Outdated(FULL_SYNC_SINCE.into()));
+    assert_eq!((c.applied, c.held), (0, 2), "held, not applied");
+    assert_eq!(server.batches(), batches, "nothing was sent");
+    settle(&mut [&mut a, &mut b], &server);
+    assert_eq!(a.records(), b.records());
+    assert!(a.store.borrow().task(&mine.id).is_err());
+
+    // A newer app (row format 2) writes a job: held on all three.
+    let future = Task::new("From the future", now());
+    let mut newer = SyncStore::memory(tables()).unwrap();
+    let json = serde_json::to_string(&future).unwrap();
+    newer.put(&table("task"), &future.id, raw(json!({"json": json, "v": 2, "updated": 5}))).unwrap();
+    SyncEngine::new(&mut newer, server.clone(), DEK, OWNER).run().unwrap();
+    for d in [&mut a, &mut b, &mut old] {
+        d.cycle(&server, true);
+        assert!(d.bridge.is_held(&table("task"), &future.id).unwrap());
+        assert!(d.store.borrow().task(&future.id).is_err());
+    }
+
+    // The older app updates: its own change goes out and the held rows apply.
+    let mut old = old.restart(FULL_SYNC_SINCE, FORMAT);
+    settle(&mut [&mut a, &mut b, &mut old], &server);
+    assert_eq!(a.records(), old.records());
+    assert_eq!(b.records(), old.records());
+    assert_eq!(a.store.borrow().task(&mine.id).unwrap().title, "Book interpreter");
+    assert_eq!(old.store.borrow().tasks().unwrap().len(), 3);
+
+    // Each one that learns format 2 applies the newer job; the rest keep holding it.
+    let mut a = a.restart("0.7.0", 2);
+    a.cycle(&server, false);
+    assert_eq!(a.store.borrow().task(&future.id).unwrap().title, "From the future");
+    assert!(b.bridge.is_held(&table("task"), &future.id).unwrap());
+    let mut b = b.restart("0.7.0", 2);
+    let mut old = old.restart("0.7.0", 2);
+    settle(&mut [&mut a, &mut b, &mut old], &server);
+    assert_eq!(a.records(), b.records());
+    assert_eq!(a.records(), old.records());
+    assert!(old.bridge.held().unwrap().is_empty());
+}
