@@ -84,6 +84,14 @@ pub struct Queued {
     pub row: Option<RowData>,
 }
 
+/// A record named for the user: "Job" and its title.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Described {
+    pub kind: String,
+    pub title: String,
+}
+
 /// A count as it travels: its uid is the row id.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -486,6 +494,70 @@ impl Store {
         write(&tx, "work_log_milestone", &m.id, Some(kept))?;
         tx.commit()?;
         Ok(true)
+    }
+
+    /// A record as the "Changes replaced on another device" list names it:
+    /// its kind and its title or reference, in plain words. Lookups (a
+    /// count's job, a slot's list) use what is here now; anything missing or
+    /// unreadable gives a plain fallback, never an error.
+    pub fn describe_synced(&self, entity: &str, id: &str, json: &str, tz: &TimeZone) -> Described {
+        let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+        let text = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        let task_title = |task_id: &str| self.task(task_id).map(|t| t.title).unwrap_or_default();
+        let list_name = |list_id: &str| self.waitlist(list_id).map(|l| l.name).unwrap_or_default();
+        let at = |k: &str| {
+            v.get(k)
+                .and_then(|x| x.as_str())
+                .and_then(|s| s.parse::<Timestamp>().ok())
+                .map(|t| t.to_zoned(tz.clone()).strftime("%a %-d %b %Y, %H:%M").to_string())
+                .unwrap_or_default()
+        };
+        let (kind, title) = match entity {
+            "task" => ("Job", text("title")),
+            "waitlist" => ("Waiting list", text("name")),
+            "count" => {
+                let delta = v.get("delta").and_then(|d| d.as_i64()).unwrap_or(0);
+                ("Count", format!("{delta:+} on {}", task_title(&text("taskId"))))
+            }
+            "figures" => ("Waiting-list figures", format!("{} from {}", list_name(&text("listId")), text("start"))),
+            "template" => ("Template", text("name")),
+            "clinic_entry" => ("Waiting reference", text("reference")),
+            "clinic_slot" => ("Cancelled slot", format!("{} · {}", list_name(&text("listId")), at("start"))),
+            "focus" => ("Focus session", text("title")),
+            "priority_feedback" => ("Priority choice", task_title(id)),
+            "priority_config" => {
+                let labels: Vec<&str> = v
+                    .get("levels")
+                    .and_then(|l| l.as_array())
+                    .map(|l| l.iter().filter_map(|p| p.get("label").and_then(|x| x.as_str())).collect())
+                    .unwrap_or_default();
+                ("Priority levels", labels.join(", "))
+            }
+            "calendar_import" => ("Calendar item", task_title(&text("taskId"))),
+            "work_log" => ("Work log entry", text("text")),
+            "work_log_learning" => ("Work log wording", id.to_string()),
+            "work_log_dismissed" => ("Dismissed suggestion", String::new()),
+            "work_log_milestone" => ("Milestone", text("title")),
+            "work_log_snoozed" => ("Snoozed reminder", String::new()),
+            "work_log_story" => ("Story", text("title")),
+            "setting" => (
+                "Setting",
+                match id {
+                    "reminders.settings" => "Reminder settings",
+                    "work_log_pack" => "Appraisal pack bands",
+                    "worklog.friday" => "Friday prompt",
+                    "worklog.friday.taken" => "Friday prompt, last answered",
+                    other => other,
+                }
+                .to_string(),
+            ),
+            _ => ("Record", String::new()),
+        };
+        let mut title: String = title.trim().trim_matches('·').trim().to_string();
+        if title.chars().count() > 80 {
+            title = title.chars().take(79).collect::<String>() + "…";
+        }
+        Described { kind: kind.to_string(), title }
     }
 
     /// The rows held back from another device, as (entity, id): edits here
@@ -959,6 +1031,42 @@ mod tests {
         s.set_held(&[]).unwrap();
         s.save(&Task { title: "Edited here".into(), ..newer }, now()).unwrap();
         assert_eq!(s.task(&t.id).unwrap().title, "Edited here");
+    }
+
+    #[test]
+    fn replaced_records_are_named_in_plain_words() {
+        let mut s = synced();
+        let mut tally = Task::new("Calls", now());
+        tally.kind = crate::model::Kind::Tally { unit: "calls".into() };
+        s.save(&tally, now()).unwrap();
+        let list = WaitList::new("Clinic A");
+        s.save_waitlist(&list, now()).unwrap();
+        let d = |e: &str, id: &str, json: String| {
+            let d = s.describe_synced(e, id, &json, &UTC);
+            (d.kind, d.title)
+        };
+        let t = Task::new("Order gloves", now());
+        assert_eq!(d("task", &t.id, serde_json::to_string(&t).unwrap()), ("Job".into(), "Order gloves".into()));
+        let count = SyncedCount { task_id: tally.id.clone(), at: now(), delta: -2, note: String::new() };
+        assert_eq!(d("count", "u1", serde_json::to_string(&count).unwrap()), ("Count".into(), "-2 on Calls".into()));
+        let slot = Slot::new(list.id.clone(), at("2026-11-05T10:30:00Z"), now());
+        assert_eq!(
+            d("clinic_slot", &slot.id, serde_json::to_string(&slot).unwrap()),
+            ("Cancelled slot".into(), "Clinic A · Thu 5 Nov 2026, 10:30".into())
+        );
+        let e = Ref::new(list.id.clone(), "REF-A17".into(), "2026-11-05".parse().unwrap(), now());
+        assert_eq!(d("clinic_entry", &e.id, serde_json::to_string(&e).unwrap()).1, "REF-A17");
+        assert_eq!(d("setting", "reminders.settings", "{}".into()), ("Setting".into(), "Reminder settings".into()));
+        assert_eq!(
+            d("priority_config", "levels", serde_json::to_string(&crate::priority::PriorityConfig::default()).unwrap())
+                .1,
+            "Low, Normal, High, Very high, Extremely high"
+        );
+        // Unreadable or missing: a plain fallback, never an error.
+        assert_eq!(d("task", "x", "not json".into()), ("Job".into(), String::new()));
+        assert_eq!(d("clinic_slot", "x", "{}".into()), ("Cancelled slot".into(), String::new()));
+        let long = Task::new("a".repeat(200), now());
+        assert_eq!(d("task", &long.id, serde_json::to_string(&long).unwrap()).1.chars().count(), 80);
     }
 
     #[test]
