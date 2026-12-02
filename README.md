@@ -143,6 +143,16 @@ It needs FUSE 2 (`libfuse2` on Debian and Ubuntu, `fuse2` on Arch).
 <details>
 <summary><b>Arch Linux package</b></summary>
 
+**Arch Linux and Omarchy: one command to install or update.** Paste it in a terminal (on Omarchy: `Super + Enter`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/sudharamachandranrajeev/sachiva-admin-assistant/main/install-linux.sh | bash
+```
+
+It downloads the newest package, checks it (SHA-256) and installs it with `pacman` (asks for your
+password). **To update, run the same line again**; your data is kept. To remove it: add
+`| bash -s -- --uninstall`. To read it first: [install-linux.sh](install-linux.sh).
+
 1. Download `sachiva-<version>-1-x86_64.pkg.tar.zst`.
 2. Install it: `sudo pacman -U sachiva-*-x86_64.pkg.tar.zst`
 3. Open Sachiva from the app menu.
