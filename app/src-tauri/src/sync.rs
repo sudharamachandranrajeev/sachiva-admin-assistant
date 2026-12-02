@@ -660,6 +660,13 @@ fn note(app: &AppHandle, store: &SyncStore, s: &mut SyncInner, result: &Result<C
         }
         Err(e) => s.last_error = Some(e.to_string()),
     }
+    if let Ok(c) = result {
+        if matches!(c.pushed, Pushed::NotSignedIn) {
+            OTHERS.store(1, std::sync::atomic::Ordering::Relaxed);
+        } else {
+            remember_others(store);
+        }
+    }
     if result.as_ref().is_ok_and(|c| c.applied > 0) {
         crate::changed(app);
     }
@@ -807,15 +814,32 @@ fn run_waiting(app: &AppHandle, kind: Run, limit: std::time::Duration) {
     let _ = rx.recv_timeout(limit);
 }
 
+/// Whether another device shares this data: 0 not known yet, 1 no, 2 yes.
+/// Kept after each sync, so reminders never wait on a sync in progress.
+static OTHERS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn remember_others(store: &SyncStore) {
+    let me = store.device_id().to_string();
+    let yes = bridge::devices(store).is_ok_and(|d| d.iter().any(|d| d.id != me));
+    OTHERS.store(if yes { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Whether another device shares this data (signed in, and another device
 /// has synced). Only then does "Remind on this device" matter.
 pub fn other_devices(app: &AppHandle) -> bool {
-    if !signed_in(app) {
-        return false;
+    match OTHERS.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => false,
+        2 => true,
+        _ => {
+            if !signed_in(app) {
+                OTHERS.store(1, std::sync::atomic::Ordering::Relaxed);
+                return false;
+            }
+            let Ok(store) = open_store(app) else { return false };
+            remember_others(&store);
+            OTHERS.load(std::sync::atomic::Ordering::Relaxed) == 2
+        }
     }
-    let Ok(store) = open_store(app) else { return false };
-    let me = store.device_id().to_string();
-    bridge::devices(&store).is_ok_and(|d| d.iter().any(|d| d.id != me))
 }
 
 // ---- Commands ----
@@ -1207,6 +1231,7 @@ pub async fn sync_sign_out(app: AppHandle) -> CommandResult<SyncView> {
         s.ticket = None;
         s.needs_recovery = false;
         s.last_error = None;
+        OTHERS.store(1, std::sync::atomic::Ordering::Relaxed);
         drop(store);
         view(app, &mut s)
     })
