@@ -262,7 +262,9 @@ fn server_run<S: SecretStore>(
 ///    ([`Bridge::claim`]), then push.
 /// 4. Queued records leave the store's queue once the server holds them.
 /// 5. Records other devices sent are written into the store, even when
-///    step 3 failed part-way (each pulled batch is kept as it arrives).
+///    step 3 failed part-way (each pulled batch is kept as it arrives). A
+///    record edited here while the server was asked keeps that edit, and
+///    the incoming version is listed as replaced ([`Bridge::keep_typed`]).
 ///
 /// When the account asks for a newer Sachiva ([`Bridge::outdated`],
 /// before or after the pull), nothing is staged or pushed: it only pulls,
@@ -317,7 +319,13 @@ pub fn push_with(
     if result.is_ok() {
         local.local(|s| Bridge::sent(s, store, &staged))?;
     }
-    let applied = local.local(|s| bridge.apply(s, store))?;
+    let applied = local.local(|s| {
+        // An edit typed here while the server was asked wins over what came in.
+        if bridge.outdated(store)?.is_none() {
+            bridge.keep_typed(s, store, &staged)?;
+        }
+        bridge.apply(s, store)
+    })?;
     result?;
     let pushed = match (bridge.outdated(store)?, log) {
         (Some(min), _) => Pushed::Outdated(min),

@@ -424,6 +424,28 @@ impl SyncStore {
         self.dismiss_kept(edit)
     }
 
+    /// Keeps the row as it is here now as a replaced version, before a local
+    /// edit replaces it. For an app that writes its own store first: an edit
+    /// made there while this row was arriving is the newer one and goes over
+    /// it, and this row must not vanish without a trace. False when there is
+    /// no such row.
+    pub fn keep_current(&mut self, table: &str, id: &str) -> Result<bool, SyncError> {
+        let tx = self.conn.transaction()?;
+        let json: Option<String> = tx
+            .query_row(
+                "SELECT row_json FROM brahma_rows WHERE tbl = ? AND id = ?",
+                params![table, id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(Value::Object(row)) = json.map(|j| serde_json::from_str(&j)).transpose()? else {
+            return Ok(false);
+        };
+        keep_edit(&tx, table, &row)?;
+        tx.commit()?;
+        Ok(true)
+    }
+
     /// Forgets it: the newer edit from the other device stays.
     pub fn dismiss_kept(&self, edit: &KeptEdit) -> Result<(), SyncError> {
         let base = format!("{KEPT}{}.{}", edit.table, edit.id);

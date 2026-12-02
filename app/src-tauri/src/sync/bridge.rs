@@ -399,6 +399,45 @@ impl Bridge {
         store.clear_queued(&staged.queued).map_err(store_err)
     }
 
+    /// Rows changed in the store while the server was asked (the store is
+    /// not locked then) that a change from another device replaced in
+    /// `sync.db` during that same pull. Applying the incoming row would
+    /// overwrite what was just typed, and nothing would list it. The typed
+    /// edit is the newer one: it goes into `sync.db` now with a newer stamp
+    /// (sent on the next sync), and the incoming version is kept as a
+    /// replaced change. Run after the server was asked and before
+    /// [`Bridge::apply`]. Returns how many were kept.
+    pub fn keep_typed(&self, store: &Store, sync: &mut SyncStore, staged: &Staged) -> Result<usize, SyncError> {
+        let before: BTreeSet<(&str, &str, i64)> =
+            staged.queued.iter().map(|q| (q.entity.as_str(), q.id.as_str(), q.n)).collect();
+        let mut kept = 0;
+        for q in store.drain_queue(ALL).map_err(store_err)? {
+            if before.contains(&(q.entity.as_str(), q.id.as_str(), q.n)) {
+                continue;
+            }
+            let tbl = table(&q.entity);
+            let arrived: bool = self.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sachiva_inbox WHERE tbl = ? AND id = ?)",
+                params![tbl, q.id],
+                |r| r.get(0),
+            )?;
+            if !arrived {
+                continue;
+            }
+            let want = encode(q.row.as_ref());
+            if !same(sync.get(&tbl, &q.id)?.as_ref(), want.as_ref()) {
+                sync.keep_current(&tbl, &q.id)?;
+                match want {
+                    Some(values) => sync.put(&tbl, &q.id, values)?,
+                    None => sync.remove(&tbl, &q.id)?,
+                }
+                kept += 1;
+            }
+            self.conn.execute("DELETE FROM sachiva_inbox WHERE tbl = ? AND id = ?", params![tbl, q.id])?;
+        }
+        Ok(kept)
+    }
+
     /// Rows waiting to be written into the store.
     #[cfg(test)]
     pub fn inbox(&self) -> Result<usize, SyncError> {

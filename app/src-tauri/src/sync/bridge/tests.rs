@@ -985,3 +985,36 @@ fn an_outdated_device_with_records_is_not_asked_to_merge_until_it_updates() {
     assert_eq!(new.records(), old.records());
     assert_eq!(new.store.borrow().tasks().unwrap().len(), 2);
 }
+
+#[test]
+fn an_edit_made_while_a_sync_waits_on_the_server_is_not_lost() {
+    let server = Mem::default();
+    let (mut a, mut b) = (Device::new(), Device::new());
+    settle(&mut [&mut a, &mut b], &server);
+    let t = Task::new("Order gloves", now());
+    a.store.borrow_mut().save(&t, now()).unwrap();
+    settle(&mut [&mut a, &mut b], &server);
+    // b edits and sends first.
+    b.store.borrow_mut().save(&Task { notes: "From b".into(), ..t.clone() }, now()).unwrap();
+    b.cycle(&server, false);
+    // a starts a sync; while it waits on the server (the store is not
+    // locked then) the user edits the same job on a.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let msg = a.store.borrow().work_log_message(&UTC, now()).unwrap();
+    let store = &a.store;
+    crate::sync::push_with(true, store, &a.bridge, &mut a.sync, &msg, now(), true, |s, st| {
+        store.borrow_mut().save(&Task { notes: "From a, typed during the sync".into(), ..t.clone() }, now()).unwrap();
+        crate::sync::testkit::run(s, server.clone(), st)
+    })
+    .unwrap();
+    settle(&mut [&mut a, &mut b], &server);
+    assert_eq!(a.records(), b.records());
+    // Whichever wins, the other is listed on some device; a's newer typing
+    // is never dropped without a trace.
+    let notes = a.store.borrow().task(&t.id).unwrap().notes;
+    let listed: Vec<String> = replaced(&a).into_iter().chain(replaced(&b)).map(|r| r.title).collect();
+    assert!(
+        notes == "From a, typed during the sync" || !listed.is_empty(),
+        "a's edit vanished: now {notes:?}, listed {listed:?}"
+    );
+}
