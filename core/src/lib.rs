@@ -14,5 +14,6 @@ pub mod spc;
 pub mod store;
 pub mod waitlist;
 pub mod work;
+pub mod worklog;
 
 pub use jiff;

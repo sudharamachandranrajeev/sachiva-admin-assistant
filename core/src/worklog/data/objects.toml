@@ -1,0 +1,378 @@
+# Work-log objects: what was done. The longest matching phrase wins, so
+# "cancellation slot" beats "slot". Write phrases in the singular; the reader
+# adds the plural of the last word itself (slot -> slots, query -> queries).
+#
+#   unit          the name counts are kept under ("cancellation slots")
+#   type          the activity type it points to, if any. A verb's own type
+#                 wins unless the verb is generic or lists this type in `also`.
+#   competencies  extra Udyoga competency ids this object shows
+#   ksf           extra KSF dimensions this object shows
+
+[[object]]
+unit = "cancellation slots"
+type = "cancellation_slots"
+phrases = [
+  "cancellation slot", "cancelled slot", "cancelled appointment slot", "short-notice slot", "short notice slot",
+  "freed slot", "freed-up slot", "freed up slot", "dna slot", "unused slot", "cancellation", "spare slot",
+]
+
+[[object]]
+unit = "slots"
+phrases = ["slot", "appointment slot", "clinic slot", "clinic space", "clinic gap"]
+
+[[object]]
+unit = "appointments"
+type = "booking"
+phrases = [
+  "appointment", "appt", "new appointment", "follow-up appointment", "follow up appointment", "review appointment",
+  "outpatient appointment", "new patient appointment", "telephone appointment", "video appointment",
+  "virtual appointment", "face-to-face appointment", "follow-up", "review",
+]
+
+[[object]]
+unit = "patients"
+phrases = ["patient", "service user", "new patient", "carer", "relative"]
+
+[[object]]
+unit = "calls"
+type = "patient_contact"
+phrases = ["call", "phone call", "telephone call", "voicemail", "missed call", "callback", "call-back"]
+
+[[object]]
+unit = "referrals"
+type = "waiting_list"
+phrases = [
+  "referral", "new referral", "e-referral", "ereferral", "ers referral", "tertiary referral", "urgent referral",
+  "two-week-wait referral", "2ww referral", "suspected cancer referral", "gp referral", "internal referral",
+]
+
+[[object]]
+unit = "pathways"
+type = "waiting_list"
+phrases = [
+  "pathway", "rtt pathway", "open pathway", "patient pathway", "rtt clock", "clock stop", "clock-stop",
+  "18-week pathway", "18 week pathway",
+]
+
+[[object]]
+unit = "waiting lists"
+type = "waiting_list"
+phrases = [
+  "waiting list", "waiting-list", "waitlist", "wait list", "ptl", "patient tracking list", "rtt list",
+  "inpatient list", "outpatient list", "waiting list entry", "waiting-list entry",
+]
+
+[[object]]
+unit = "outcome forms"
+type = "waiting_list"
+phrases = ["outcome form", "clinic outcome form", "cof", "outcome sheet", "clinic outcome"]
+
+[[object]]
+unit = "duplicates"
+type = "waiting_list"
+competencies = ["accuracy"]
+phrases = ["duplicate", "duplicate record", "duplicate registration", "duplicate referral"]
+
+[[object]]
+unit = "breaches"
+type = "waiting_list"
+phrases = ["breach", "rtt breach", "18-week breach", "52-week breach", "potential breach"]
+
+[[object]]
+unit = "letters"
+type = "correspondence"
+phrases = [
+  "letter", "clinic letter", "gp letter", "discharge letter", "appointment letter", "results letter",
+  "referral letter", "patient letter", "cover letter", "outpatient letter", "standard letter",
+]
+
+[[object]]
+unit = "emails"
+type = "correspondence"
+phrases = ["email", "e-mail"]
+
+[[object]]
+unit = "inboxes"
+type = "correspondence"
+phrases = ["inbox", "shared inbox", "mailbox", "generic inbox", "team inbox", "generic mailbox"]
+
+[[object]]
+unit = "records"
+type = "correspondence"
+phrases = ["health record", "medical record", "case note", "case notes", "patient record", "set of notes"]
+
+[[object]]
+unit = "documents"
+type = "correspondence"
+phrases = ["document", "scan", "form", "referral form", "attachment", "file"]
+
+[[object]]
+unit = "dictations"
+type = "correspondence"
+phrases = ["dictation", "audio file", "tape", "digital dictation", "dictation file", "audio"]
+
+[[object]]
+unit = "post"
+type = "correspondence"
+phrases = ["post", "mail", "internal post", "incoming post", "outgoing post", "mail bag", "post bag"]
+
+[[object]]
+unit = "envelopes"
+type = "correspondence"
+phrases = ["envelope"]
+
+[[object]]
+unit = "results"
+type = "correspondence"
+phrases = ["result", "test result", "blood result", "scan result"]
+
+[[object]]
+unit = "systems"
+type = "correspondence"
+competencies = ["systems"]
+phrases = [
+  "pas", "epr", "ehr", "ice", "ers", "e-rs", "system", "database", "shared drive", "folder", "folder structure",
+  "patient administration system", "electronic patient record",
+]
+
+[[object]]
+unit = "purchase orders"
+type = "procurement"
+phrases = ["purchase order", "po", "requisition", "req", "purchase requisition", "oracle requisition"]
+
+[[object]]
+unit = "orders"
+type = "procurement"
+phrases = ["order", "stock order", "supplies order", "supply order", "online order"]
+
+[[object]]
+unit = "invoices"
+type = "procurement"
+competencies = ["accuracy"]
+phrases = ["invoice", "credit note"]
+
+[[object]]
+unit = "deliveries"
+type = "procurement"
+phrases = ["delivery", "consignment", "parcel", "shipment"]
+
+[[object]]
+unit = "supplies"
+type = "procurement"
+phrases = [
+  "supplies", "stock", "consumables", "stationery", "equipment", "toner", "printer paper", "gloves", "dressings",
+  "sharps bin",
+]
+
+[[object]]
+unit = "quotes"
+type = "procurement"
+phrases = ["quote", "quotation"]
+
+[[object]]
+unit = "budgets"
+type = "procurement"
+competencies = ["accuracy"]
+ksf = ["g4"]
+phrases = ["budget", "budget line", "cost centre", "cost center", "spend", "expenditure", "petty cash"]
+
+[[object]]
+unit = "contracts"
+type = "procurement"
+phrases = ["contract", "service contract", "maintenance contract"]
+
+[[object]]
+unit = "reports"
+type = "reporting"
+phrases = [
+  "report", "monthly report", "weekly report", "daily report", "rtt report", "activity report", "sitrep",
+  "sit rep", "situation report", "monthly return", "weekly return", "data return", "submission", "board report",
+  "performance report",
+]
+
+[[object]]
+unit = "spreadsheets"
+type = "reporting"
+competencies = ["systems"]
+phrases = ["spreadsheet", "tracker", "workbook", "excel sheet"]
+
+[[object]]
+unit = "figures"
+type = "reporting"
+phrases = [
+  "figures", "data", "stats", "statistics", "activity data", "kpi", "metric", "dashboard", "chart", "graph",
+]
+
+[[object]]
+unit = "audits"
+type = "reporting"
+competencies = ["accuracy"]
+phrases = ["audit", "notes audit", "documentation audit", "case note audit", "record keeping audit", "re-audit"]
+
+[[object]]
+unit = "templates"
+type = "improvement"
+competencies = ["systems"]
+phrases = [
+  "template", "letter template", "form template", "macro", "shortcut", "quick text", "smart text", "auto text",
+  "autotext", "mail merge",
+]
+
+[[object]]
+unit = "processes"
+type = "improvement"
+phrases = ["process", "procedure", "workflow", "protocol", "way of working"]
+
+[[object]]
+unit = "SOPs"
+type = "improvement"
+phrases = ["sop", "standard operating procedure", "guideline"]
+
+[[object]]
+unit = "guides"
+type = "improvement"
+phrases = [
+  "guide", "user guide", "crib sheet", "quick reference guide", "how-to guide", "cheat sheet", "desk guide",
+  "flowchart", "flow chart", "process map",
+]
+
+[[object]]
+unit = "checklists"
+type = "improvement"
+phrases = ["checklist", "check list"]
+
+[[object]]
+unit = "colleagues"
+type = "supporting_colleagues"
+phrases = [
+  "colleague", "new starter", "new member of staff", "new staff member", "team member", "staff member", "temp",
+  "agency staff", "bank staff", "student", "apprentice", "volunteer", "receptionist", "secretary",
+  "medical secretary", "admin assistant", "clerk", "starter",
+]
+
+[[object]]
+unit = "training sessions"
+type = "supporting_colleagues"
+phrases = [
+  "training session", "teaching session", "induction", "induction session", "demo", "demonstration",
+  "walkthrough", "walk-through",
+]
+
+[[object]]
+unit = "courses"
+type = "own_learning"
+phrases = [
+  "course", "training", "module", "e-learning", "elearning", "e-learning module", "mandatory training",
+  "statutory training", "ig training", "information governance training", "fire training",
+  "safeguarding training", "qualification", "nvq", "apprenticeship", "certificate", "exam", "webinar",
+  "workshop", "conference", "study day",
+]
+
+[[object]]
+unit = "meetings"
+type = "meetings"
+phrases = [
+  "meeting", "team meeting", "mdt", "mdm", "multidisciplinary meeting", "multi-disciplinary meeting", "huddle",
+  "board meeting", "governance meeting", "clinic meeting", "catch-up", "one-to-one", "1:1", "away day",
+  "meeting room", "room booking", "teams call",
+]
+
+[[object]]
+unit = "minutes"
+type = "meetings"
+phrases = ["minutes", "action log", "action notes", "action points", "agenda"]
+
+[[object]]
+unit = "rotas"
+type = "meetings"
+phrases = ["rota", "diary", "calendar", "on-call rota", "clinic rota", "consultant diary"]
+
+[[object]]
+unit = "complaints"
+type = "complaints"
+phrases = [
+  "complaint", "concern", "pals", "pals enquiry", "pals case", "pals query", "formal complaint",
+  "informal complaint",
+]
+
+[[object]]
+unit = "enquiries"
+phrases = ["enquiry", "inquiry", "query", "question"]
+
+[[object]]
+unit = "incidents"
+type = "health_safety"
+phrases = [
+  "incident", "datix", "incident report", "near miss", "near-miss", "fall", "safeguarding concern",
+  "safeguarding referral", "safeguarding alert", "fire drill", "fire alarm test", "spill",
+  "hazard", "accident", "accident form",
+]
+
+[[object]]
+unit = "access requests"
+type = "information_governance"
+phrases = [
+  "sar", "subject access request", "access request", "records request", "access to records request", "foi",
+  "foi request", "freedom of information request",
+]
+
+[[object]]
+unit = "ID checks"
+type = "information_governance"
+phrases = ["id", "id check", "identity check", "photo id", "identity"]
+
+[[object]]
+unit = "smartcards"
+type = "information_governance"
+phrases = ["smartcard", "smart card", "password", "access rights"]
+
+[[object]]
+unit = "IG breaches"
+type = "information_governance"
+phrases = [
+  "ig breach", "information governance breach", "data breach", "ig incident", "confidentiality breach",
+  "information governance", "ig",
+]
+
+[[object]]
+unit = "confidential waste"
+type = "information_governance"
+phrases = ["confidential waste", "confidential waste bag", "shredding"]
+
+[[object]]
+unit = "consent forms"
+type = "information_governance"
+phrases = ["consent form"]
+
+[[object]]
+unit = "clinics"
+type = "booking"
+phrases = [
+  "clinic", "clinic list", "clinic session", "outpatient clinic", "virtual clinic", "theatre list",
+  "extra clinic", "ad hoc clinic", "waiting list initiative", "wli", "wli clinic", "clinic template",
+]
+
+[[object]]
+unit = "backlogs"
+competencies = ["pressure"]
+phrases = ["backlog"]
+
+[[object]]
+unit = "transport bookings"
+type = "booking"
+phrases = ["patient transport", "transport", "ambulance booking", "taxi", "hospital transport"]
+
+[[object]]
+unit = "interpreters"
+type = "booking"
+competencies = ["values"]
+phrases = ["interpreter", "translator", "language line", "languageline"]
+
+[[object]]
+unit = "DNAs"
+phrases = ["dna", "did not attend", "did-not-attend", "no-show", "no show"]
+
+[[object]]
+unit = "risk assessments"
+type = "health_safety"
+phrases = ["risk assessment", "workstation assessment", "dse assessment", "coshh assessment", "fire risk assessment"]

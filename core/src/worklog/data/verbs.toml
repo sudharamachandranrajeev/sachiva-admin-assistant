@@ -1,0 +1,208 @@
+# Work-log verbs, grouped by activity type. Sachiva's own wording and mapping;
+# not an official NHS list.
+#
+# Each group gives:
+#   competencies  Udyoga competency ids the activity shows
+#   ksf           NHS KSF dimensions (core1..core6, hwb1..hwb10, ef1..ef3, ik1..ik3, g1..g8)
+#   also          other types this verb can take on when its object says so
+#                 ("booked 4 cancellation slots" is cancelled-slot work)
+#   verbs         base forms. The reader adds -s, -ed and -ing forms itself.
+#                 Write "base|past|participle" for irregular verbs.
+#                 Phrasal verbs ("chase up") change their first word; mark another
+#                 word with + to change that one instead ("risk +assess").
+#   extra         verb-specific competencies on top of the group's
+#
+# The [generic] group has no type: its verbs take the type of their object
+# ("processed 30 referrals" is waiting-list work).
+
+[generic]
+verbs = [
+  "process", "complete", "finish", "handle", "sort", "sort out", "sort through", "do|did|done",
+  "deal with|dealt with", "work through", "work on", "manage", "prepare", "update", "send|sent",
+  "send out|sent out", "check", "review", "clear", "get through|got through", "go through|went through|gone through",
+  "raise", "log", "submit|submitted", "record", "make|made", "take|took|taken", "run|ran|run", "draft",
+  "write|wrote|written", "write up|wrote up|written up", "email", "e-mail", "help", "assist", "action",
+  "pick up", "add", "deliver", "provide", "receive", "give|gave|given", "get|got", "achieve", "finalise",
+  "finalize", "sign off", "hit|hit", "meet|met", "tidy", "tidy up", "clean up", "look into", "carry out",
+  "put together|put together", "fill in", "fill out", "turn around", "return", "reply", "share",
+  "contribute", "lead|led", "start", "test", "flag", "collect", "close off", "wrap up", "get done|got done",
+  "spend|spent",
+]
+
+[booking]
+competencies = ["service", "prioritising"]
+ksf = ["core1", "g5", "ik1"]
+also = ["cancellation_slots", "waiting_list", "meetings"]
+verbs = [
+  "book", "book in", "rebook", "re-book", "offer", "reschedule", "re-schedule", "rearrange", "re-arrange",
+  "appoint", "allocate", "reallocate", "re-allocate", "slot in", "fit in", "squeeze in", "schedule",
+  "confirm", "move", "bring forward|brought forward", "pull forward", "overbook", "convert",
+  "cancel|cancelled|canceled", "reserve", "pencil in",
+]
+[booking.extra]
+"squeeze in" = ["pressure"]
+overbook = ["pressure"]
+
+[cancellation_slots]
+competencies = ["prioritising", "pressure", "service"]
+ksf = ["g5", "core4"]
+also = ["booking"]
+verbs = [
+  "fill", "backfill", "back-fill", "refill", "re-fill", "swap", "utilise", "utilize", "reuse", "re-use",
+  "repurpose", "salvage", "rescue",
+]
+
+[waiting_list]
+competencies = ["accuracy", "systems"]
+ksf = ["ik1", "ik2", "core5"]
+also = ["booking", "reporting"]
+verbs = [
+  "validate", "revalidate", "re-validate", "code", "recode", "re-code", "close", "merge", "cleanse",
+  "triage", "prioritise", "prioritize", "reprioritise", "reprioritize", "outcome", "discharge", "remove",
+  "transfer|transferred", "verify", "deduplicate", "de-duplicate", "dedupe", "upgrade", "downgrade",
+]
+[waiting_list.extra]
+triage = ["prioritising"]
+prioritise = ["prioritising"]
+prioritize = ["prioritising"]
+reprioritise = ["prioritising"]
+reprioritize = ["prioritising"]
+
+[chasing]
+competencies = ["communication", "problem_solving"]
+ksf = ["core1", "g5"]
+verbs = [
+  "chase", "chase up", "follow up", "follow-up", "escalate", "nudge", "remind", "prompt", "pursue",
+  "ring round|rang round|rung round", "phone round", "query", "hassle", "badger", "push for", "press for",
+]
+[chasing.extra]
+escalate = ["pressure"]
+
+[procurement]
+competencies = ["accuracy", "systems"]
+ksf = ["g3"]
+verbs = [
+  "order", "reorder", "re-order", "requisition", "receipt", "reconcile", "purchase", "buy|bought",
+  "procure", "source", "quote", "invoice", "pay|paid", "restock", "re-stock", "stock up", "replenish",
+  "approve", "cost", "price", "tender", "budget",
+]
+[procurement.extra]
+budget = ["prioritising"]
+
+[reporting]
+competencies = ["accuracy", "improvement"]
+ksf = ["ik2", "core4"]
+also = ["waiting_list", "health_safety"]
+verbs = [
+  "compile", "count", "audit", "re-audit", "report", "analyse", "analyze", "collate", "produce", "pull",
+  "pull together", "extract", "tally", "calculate", "chart", "present", "summarise", "summarize",
+  "measure", "track", "monitor", "benchmark", "forecast|forecast", "quantify", "graph", "model|modelled",
+]
+
+[patient_contact]
+competencies = ["service", "communication", "values"]
+ksf = ["core1", "core6"]
+also = ["booking", "complaints"]
+verbs = [
+  "call", "call back", "phone", "phone back", "ring|rang|rung", "ring back|rang back|rung back", "text",
+  "telephone", "speak|spoke|spoken", "talk", "explain", "signpost", "reassure", "advise", "contact",
+  "inform", "greet", "welcome", "check in", "answer", "message", "direct", "notify", "accompany",
+  "escort", "speak to|spoke to|spoken to",
+]
+
+[information_governance]
+competencies = ["confidentiality"]
+ksf = ["core3", "core5"]
+verbs = [
+  "redact", "shred", "destroy", "anonymise", "anonymize", "pseudonymise", "pseudonymize", "encrypt",
+  "password-protect", "password +protect", "lock away", "dispose of", "mask", "secure", "disclose",
+  "archive", "restrict",
+]
+
+[improvement]
+competencies = ["improvement", "problem_solving"]
+ksf = ["core4", "g2"]
+also = ["reporting", "information_governance"]
+verbs = [
+  "create", "design", "streamline", "automate", "simplify", "improve", "standardise", "standardize",
+  "introduce", "set up|set up", "build|built", "develop", "redesign", "re-design",
+  "rewrite|rewrote|rewritten", "revamp", "overhaul", "implement", "launch", "pilot",
+  "trial|trialled|trialed", "fix", "solve", "reduce", "cut|cut", "save", "speed up|sped up", "digitise",
+  "digitize", "map", "restructure", "reorganise", "reorganize", "declutter", "consolidate", "combine",
+  "propose", "suggest", "refine", "tweak", "adapt", "modernise", "modernize", "invent", "rework",
+]
+[improvement.extra]
+automate = ["systems"]
+digitise = ["systems"]
+digitize = ["systems"]
+
+[supporting_colleagues]
+competencies = ["supporting", "teamwork"]
+ksf = ["core2", "g6"]
+also = ["own_learning", "meetings"]
+verbs = [
+  "train", "induct", "cover", "cover for", "shadow", "mentor", "coach", "support", "show|showed|shown",
+  "teach|taught", "guide", "buddy", "onboard", "help out", "step in", "stand in|stood in", "demonstrate",
+  "walk through", "hand over", "delegate", "upskill", "cross-train", "cross +train", "relieve",
+  "fill in for", "brief", "reassign",
+]
+[supporting_colleagues.extra]
+"cover for" = ["pressure"]
+"step in" = ["pressure"]
+"stand in" = ["pressure"]
+"fill in for" = ["pressure"]
+delegate = ["prioritising"]
+
+[own_learning]
+competencies = ["systems", "values"]
+ksf = ["core2"]
+also = ["meetings", "information_governance", "health_safety"]
+verbs = [
+  "pass", "learn|learnt|learned", "study", "attend", "enrol|enrolled", "enroll", "qualify", "revise",
+  "read up|read up", "research", "practise", "practice", "observe", "gain", "sit|sat", "refresh",
+  "renew", "certify", "graduate", "master", "self-study",
+]
+
+[complaints]
+competencies = ["pressure", "communication", "values"]
+ksf = ["core1", "core6"]
+also = ["patient_contact"]
+verbs = [
+  "resolve", "de-escalate", "deescalate", "calm", "calm down", "apologise", "apologize", "investigate",
+  "respond", "acknowledge", "settle", "mediate", "defuse", "smooth over", "placate",
+]
+[complaints.extra]
+investigate = ["problem_solving"]
+resolve = ["problem_solving"]
+
+[meetings]
+competencies = ["communication", "prioritising"]
+ksf = ["core1", "g5"]
+also = ["booking"]
+verbs = [
+  "minute", "arrange", "organise", "organize", "circulate", "chair", "convene", "host", "facilitate",
+  "coordinate", "co-ordinate", "invite", "diarise", "diarize", "plan",
+]
+
+[health_safety]
+competencies = ["confidentiality", "values"]
+ksf = ["core3"]
+verbs = [
+  "datix|datixed", "risk-assess", "risk +assess", "inspect", "evacuate", "safeguard", "sanitise",
+  "sanitize", "decontaminate", "isolate",
+]
+
+[correspondence]
+competencies = ["accuracy", "systems"]
+ksf = ["ik1", "core1"]
+also = ["meetings", "information_governance"]
+verbs = [
+  "type", "type up", "audio-type", "audio +type", "audiotype", "transcribe", "scan", "scan in", "upload",
+  "file", "index", "post", "frank", "print", "photocopy", "copy", "fax", "distribute", "enclose",
+  "proofread|proofread", "proof-read|proof-read", "mail", "dispatch", "despatch", "attach", "redirect",
+  "forward", "input|input|inputted", "enter", "key", "key in", "register", "label|labelled", "stamp",
+  "sign",
+]
+[correspondence.extra]
+proofread = ["accuracy"]
+transcribe = ["accuracy"]

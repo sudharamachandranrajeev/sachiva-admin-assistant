@@ -100,6 +100,40 @@ pub fn check(text: &str, this_year: i32) -> Vec<Finding> {
     out
 }
 
+impl Kind {
+    /// The placeholder that replaces a masked finding.
+    pub fn placeholder(self) -> &'static str {
+        match self {
+            Kind::HealthNumber => "[health number]",
+            Kind::Phone => "[phone]",
+            Kind::BirthDate => "[date]",
+            Kind::Postcode => "[postcode]",
+            Kind::Email => "[email]",
+            Kind::Name => "[name]",
+            Kind::Address => "[address]",
+        }
+    }
+}
+
+/// Replace each finding in `text` with its placeholder, such as `[name]`.
+/// `findings` must come from [`check`] on the same text.
+pub fn mask(text: &str, findings: &[Finding]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    let mut sorted: Vec<&Finding> = findings.iter().collect();
+    sorted.sort_by_key(|f| f.start);
+    for f in sorted {
+        if f.start < at || f.end > text.len() || !text.is_char_boundary(f.start) || !text.is_char_boundary(f.end) {
+            continue;
+        }
+        out.push_str(&text[at..f.start]);
+        out.push_str(f.kind.placeholder());
+        at = f.end;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
 /// The NHS number check digit (modulus 11). Health and Care numbers in
 /// Northern Ireland use the same 10-digit format and check.
 fn mod11_ok(d: &[u32]) -> bool {
@@ -154,6 +188,15 @@ mod tests {
         assert_eq!(kinds("Ring Mrs Smith about slot"), [Kind::Name]);
         assert_eq!(kinds("Patient: Ann to rebook"), [Kind::Name]);
         assert_eq!(kinds("deliver to 12 Station Road"), [Kind::Address]);
+    }
+
+    #[test]
+    fn masking_replaces_each_finding_and_leaves_clean_text() {
+        let text = "Rebooked Mrs Smith, 943 476 5919, call 07700 900123 from 12 Station Road";
+        let masked = mask(text, &check(text, 2026));
+        assert_eq!(masked, "Rebooked [name], [health number], call [phone] from [address]");
+        assert!(check(&masked, 2026).is_empty(), "masked text passes the checker");
+        assert_eq!(mask("Filled 3 slots", &check("Filled 3 slots", 2026)), "Filled 3 slots");
     }
 
     #[test]
