@@ -1480,6 +1480,8 @@ pub async fn sync_sign_out(app: AppHandle) -> CommandResult<SyncView> {
 }
 
 #[cfg(test)]
+mod converge_tests;
+#[cfg(test)]
 mod reminder_tests;
 #[cfg(test)]
 mod testkit;
