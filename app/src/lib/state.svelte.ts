@@ -3,7 +3,7 @@
 import { defaultPriorities } from './importance'
 import { api, message, type AppStatus, type Counter, type Dashboard, type FocusSession, type Task } from './api'
 
-export type View = 'dashboard' | 'tasks' | 'lists' | 'reports' | 'settings'
+export type View = 'dashboard' | 'tasks' | 'worklog' | 'lists' | 'reports' | 'settings'
 
 interface Toast {
   text: string

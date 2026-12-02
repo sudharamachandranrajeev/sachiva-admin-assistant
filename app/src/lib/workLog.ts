@@ -1,0 +1,95 @@
+// Helpers for the work log: the "done:" prefix, how a reading's amount is
+// shown, and reading an amount the user types back in.
+import type { Reading } from './api'
+
+/** Largest number an amount may hold; matches core's MAX_QUANTITY. */
+export const MAX_AMOUNT = 1_000_000_000
+
+/** "done: filled 3 slots" in quick capture goes to the work log. Returns the
+ *  words after the prefix, or null when there is no prefix. */
+export function doneText(text: string): string | null {
+  const m = text.match(/^\s*done\s*:\s*/i)
+  return m ? text.slice(m[0].length).trim() : null
+}
+
+function num(n: number): string {
+  return n.toLocaleString('en-GB', { maximumFractionDigits: 2 })
+}
+
+/** The amount in plain words: "14 of 16 cancellation slots", "10 to 12
+ *  patients", "£1,200", "15%", "all 8 slots". Empty when there is none. */
+export function amount(r: Pick<Reading, 'quantity' | 'quantityTo' | 'ofTotal' | 'all' | 'unit'>): string {
+  const unit = r.unit?.trim() ?? ''
+  if (r.quantity == null) return r.all ? ['all', unit].filter(Boolean).join(' ') : ''
+  if (unit === '£') return `£${num(r.quantity)}${r.quantityTo != null ? ` to £${num(r.quantityTo)}` : ''}`
+  if (unit === '%') return `${num(r.quantity)}%${r.quantityTo != null ? ` to ${num(r.quantityTo)}%` : ''}`
+  let n = num(r.quantity)
+  if (r.quantityTo != null) n += ` to ${num(r.quantityTo)}`
+  if (r.all && r.ofTotal === r.quantity) n = `all ${n}`
+  else if (r.ofTotal != null) n += ` of ${num(r.ofTotal)}`
+  return [n, unit].filter(Boolean).join(' ')
+}
+
+export interface Amount {
+  quantity: number | null
+  quantityTo: number | null
+  ofTotal: number | null
+}
+
+/** Read an amount typed by the user: "", "14", "14 of 16", "14/16",
+ *  "10-12", "10 to 12", "1,200". Returns null when it cannot be read or does
+ *  not add up (more done than the total, a range that runs backwards). */
+export function parseAmount(input: string): Amount | null {
+  const text = input.trim().toLowerCase().replace(/[£%]/g, '').replace(/[–—]/g, '-')
+  if (!text) return { quantity: null, quantityTo: null, ofTotal: null }
+  const n = String.raw`(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?`
+  const value = (whole: string, frac?: string) => Number(whole.replace(/,/g, '') + (frac ? `.${frac}` : ''))
+  const ok = (...xs: (number | null)[]) => xs.every((x) => x == null || (Number.isFinite(x) && x >= 0 && x <= MAX_AMOUNT))
+  let m = text.match(new RegExp(`^${n}$`))
+  if (m) {
+    const q = value(m[1], m[2])
+    return ok(q) ? { quantity: q, quantityTo: null, ofTotal: null } : null
+  }
+  m = text.match(new RegExp(`^${n}\\s*(?:of|out of|/)\\s*${n}$`))
+  if (m) {
+    const [q, total] = [value(m[1], m[2]), value(m[3], m[4])]
+    return ok(q, total) && total > 0 && q <= total ? { quantity: q, quantityTo: null, ofTotal: total } : null
+  }
+  m = text.match(new RegExp(`^${n}\\s*(?:-|to)\\s*${n}$`))
+  if (m) {
+    const [q, to] = [value(m[1], m[2]), value(m[3], m[4])]
+    return ok(q, to) && to > q ? { quantity: q, quantityTo: to, ofTotal: null } : null
+  }
+  return null
+}
+
+/** How sure the reader was, in words. */
+export function sureness(confidence: number): string {
+  if (confidence >= 80) return 'Sure'
+  if (confidence >= 50) return 'Fairly sure'
+  return 'A guess'
+}
+
+/** "Today", "Yesterday" or a short date such as "Mon 2 Nov". `day` is YYYY-MM-DD. */
+export function dayLabel(day: string, today = new Date()): string {
+  const [y, m, d] = day.split('-').map(Number)
+  const date = new Date(y, m - 1, d)
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate())
+  const diff = Math.round((start.getTime() - date.getTime()) / 86_400_000)
+  if (diff === 0) return 'Today'
+  if (diff === 1) return 'Yesterday'
+  const opts: Intl.DateTimeFormatOptions = { weekday: 'short', day: 'numeric', month: 'short' }
+  if (y !== today.getFullYear()) opts.year = 'numeric'
+  return date.toLocaleDateString('en-GB', opts).replace(',', '')
+}
+
+/** Today as YYYY-MM-DD in local time, for the latest day a correction may pick. */
+export function isoDay(date = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}`
+}
+
+/** Add `id` to the list, or take it out if it is there. */
+export function toggle<T>(list: T[], id: T): T[] {
+  return list.includes(id) ? list.filter((x) => x !== id) : [...list, id]
+}

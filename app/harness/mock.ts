@@ -24,6 +24,35 @@ const workJobs = [
   { ...demo.dashboard.items[0].task, id:'0192f0c4-0000-7000-8000-000000000022', title:'Order sterile packs', kind:{type:'deadline'}, status:{state:'open'}, appointment:null, due:'2026-11-04T12:00:00Z', workflow:{type:'procurement',stage:'partial',supplier:'Supplier A',quoteRef:'Q-17',poRef:'PO-17',quantity:20,received:8,expected:'2026-11-05T10:00:00Z',invoiceRef:''} },
   { ...demo.dashboard.items[0].task, id:'0192f0c4-0000-7000-8000-000000000023', title:'Receive stock delivery', kind:{type:'appointment'}, status:{state:'open'}, appointment:'2026-11-05T09:00:00Z', workflow:{type:'delivery',windowEnd:'2026-11-05T12:00:00Z',receiver:'Stores role',confirmedAt:null} },
 ]
+const reading = (over: object) => ({ activity: 'other', verb: null, object: null, quantity: null, quantityTo: null,
+  ofTotal: null, all: false, unit: null, negated: false, outcome: null, polarity: 'neutral', scope: null, scopeLevel: null,
+  time: null, day: null, competencies: [], ksf: [], confidence: 90, key: '', learned: false, more: [], ...over })
+const logEntry = (n: number, day: string, text: string, over: object, more: object = {}) => ({ id: `0192f0c4-0000-7000-8000-0000000000${30 + n}`,
+  day, text, reading: reading(over), userFixed: [], archived: false, createdAt: `${day}T16:00:00Z`, updatedAt: `${day}T16:00:00Z`, revision: 1, ...more })
+const workLog = [
+  logEntry(1, '2026-11-04', 'Filled 14 of 16 ENT cancellation slots, so no RTT breaches', { activity: 'cancellation_slots', verb: 'fill',
+    quantity: 14, ofTotal: 16, unit: 'cancellation slots', outcome: 'so no RTT breaches', polarity: 'positive',
+    competencies: ['prioritising', 'service', 'pressure'], ksf: ['core4', 'g5'], confidence: 95 }),
+  logEntry(2, '2026-11-04', 'Booked 6 patients and chased 2 POs for Site B', { activity: 'booking', verb: 'book', quantity: 6, unit: 'patients',
+    competencies: ['prioritising', 'service'], ksf: ['core1', 'ik1', 'g5'],
+    more: [reading({ activity: 'chasing', verb: 'chase', quantity: 2, unit: 'purchase orders' })] }),
+  logEntry(3, '2026-11-03', "Couldn't book the interpreter for Friday", { activity: 'booking', verb: 'book', negated: true, polarity: 'negative',
+    unit: 'interpreters', competencies: ['prioritising', 'service', 'values'], ksf: ['core1', 'ik1', 'g5'], confidence: 85 }),
+  logEntry(4, '2026-11-02', 'Sorted 4 post bags', { activity: 'procurement', verb: 'sort', quantity: 4, unit: 'bags', learned: true,
+    competencies: ['accuracy', 'systems'], ksf: ['g3'] }, { userFixed: ['activity', 'unit'] }),
+]
+const logCatalogue = {
+  activities: [['booking', 'Booking'], ['cancellation_slots', 'Cancelled slots'], ['waiting_list', 'Waiting list and RTT'], ['chasing', 'Chasing'],
+    ['procurement', 'Orders and stock'], ['reporting', 'Reports and data'], ['patient_contact', 'Patient contact'],
+    ['information_governance', 'Information governance'], ['improvement', 'Improving how we work'], ['supporting_colleagues', 'Supporting colleagues'],
+    ['own_learning', 'My learning'], ['complaints', 'Complaints and concerns'], ['meetings', 'Meetings and diaries'], ['health_safety', 'Health and safety'],
+    ['correspondence', 'Letters and records'], ['other', 'Not sure yet']].map(([id, label]) => ({ id, label })),
+  competencies: [['prioritising', 'Prioritising'], ['accuracy', 'Accuracy'], ['communication', 'Communication'], ['teamwork', 'Teamwork'],
+    ['problem_solving', 'Problem solving'], ['improvement', 'Improving things'], ['service', 'Service to patients'], ['confidentiality', 'Confidentiality'],
+    ['systems', 'Systems'], ['supporting', 'Supporting others'], ['pressure', 'Working under pressure'], ['values', 'Values']].map(([id, label]) => ({ id, label })),
+  ksf: [['core1', 'Core 1 Communication'], ['core4', 'Core 4 Service improvement'], ['ik1', 'IK1 Information processing'],
+    ['g3', 'G3 Procurement and commissioning'], ['g5', 'G5 Services and project management']].map(([id, label]) => ({ id, label })),
+}
 
 mockIPC((cmd, args: any) => {
   switch (cmd) {
@@ -39,6 +68,9 @@ mockIPC((cmd, args: any) => {
     case 'get_dashboard': return demo.dashboard
     case 'import_calendar': return { imported: args.drafts.length, duplicates: 0 }
     case 'focus_sessions': return []
+    case 'work_log': return workLog
+    case 'work_log_catalogue': return logCatalogue
+    case 'log_done': return { entry: workLog[0], findings: [] }
     case 'priority_levels': return { revision: 0, levels: [{id:'low',label:'Low'},{id:'normal',label:'Normal'},{id:'high',label:'High'},{id:'veryHigh',label:'Very high'},{id:'extremelyHigh',label:'Extremely high'}] }
     case 'suggest_priority': return null
     case 'set_importance': return null

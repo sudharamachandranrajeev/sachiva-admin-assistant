@@ -18,6 +18,7 @@
   import { greeting, longDate } from './time'
   import Counters from './Counters.svelte'
   import Focus from './Focus.svelte'
+  import LogDone from './LogDone.svelte'
   import ClinicSummary from './ClinicSummary.svelte'
   import ScoreRing from './ScoreRing.svelte'
   import TaskRow from './TaskRow.svelte'
@@ -128,6 +129,7 @@
       </div>
     {/if}
 
+    <LogDone />
     <Focus />
     <Counters counters={app.counters} />
     <ClinicSummary />

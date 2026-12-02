@@ -6,6 +6,7 @@
   import Hospital from '@lucide/svelte/icons/hospital'
   import ChartNoAxesCombined from '@lucide/svelte/icons/chart-no-axes-combined'
   import Settings2 from '@lucide/svelte/icons/settings-2'
+  import NotebookPen from '@lucide/svelte/icons/notebook-pen'
   import Plus from '@lucide/svelte/icons/plus'
   import Undo2 from '@lucide/svelte/icons/undo-2'
   import ShieldCheck from '@lucide/svelte/icons/shield-check'
@@ -25,6 +26,7 @@
   import { updates } from './lib/updates.svelte'
   import Tasks from './lib/Tasks.svelte'
   import ClinicDesk from './lib/ClinicDesk.svelte'
+  import WorkLog from './lib/WorkLog.svelte'
 
   let now = $state(new Date())
   let alarms = $state<AlarmAccess | null>(null)
@@ -33,14 +35,16 @@
   const nav: [View, string][] = [
     ['dashboard', 'Dashboard'],
     ['tasks', 'Tasks'],
+    ['worklog', 'Work log'],
     ['lists', 'Clinic'],
     ['reports', 'Reports'],
     ['settings', 'Settings'],
   ]
-  const navIcons = { dashboard: LayoutDashboard, tasks: ListTodo, lists: Hospital, reports: ChartNoAxesCombined, settings: Settings2 }
+  const navIcons = { dashboard: LayoutDashboard, tasks: ListTodo, worklog: NotebookPen, lists: Hospital, reports: ChartNoAxesCombined, settings: Settings2 }
   const counts = $derived<Record<View, string>>({
     dashboard: '',
     tasks: app.dash ? String(app.dash.items.length + (app.dash.now ? 1 : 0) + app.counters.length) : '',
+    worklog: '',
     lists: '',
     reports: '',
     settings: '',
@@ -152,6 +156,8 @@
             <Dashboard {now} {alarms} />
           {:else if app.view === 'tasks'}
             <Tasks />
+          {:else if app.view === 'worklog'}
+            <WorkLog />
           {:else if app.view === 'lists'}
             <ClinicDesk />
           {:else if app.view === 'reports'}
@@ -167,7 +173,7 @@
       {#each nav as [id, name] (id)}
         {@const NavIcon = navIcons[id]}
         <button class:sel={app.view === id} aria-current={app.view === id ? 'page' : undefined} onclick={() => (app.view = id)}
-          ><NavIcon size={18} strokeWidth={1.8} aria-hidden="true" /><span>{id === 'dashboard' ? 'Home' : name}</span></button
+          ><NavIcon size={18} strokeWidth={1.8} aria-hidden="true" /><span>{id === 'dashboard' ? 'Home' : id === 'worklog' ? 'Log' : name}</span></button
         >
       {/each}
       <button class="fab" aria-label="Quick capture" onclick={() => (app.capturing = true)}><Plus size={24} aria-hidden="true" /></button>
