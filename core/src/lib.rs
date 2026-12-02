@@ -11,6 +11,7 @@ pub mod priority;
 pub mod recur;
 pub mod reminders;
 pub mod report;
+pub mod sharing;
 pub mod spc;
 pub mod store;
 pub mod waitlist;
@@ -18,3 +19,4 @@ pub mod work;
 pub mod worklog;
 
 pub use jiff;
+pub use rusqlite;

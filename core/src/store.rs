@@ -732,6 +732,18 @@ fn with_copy<T>(src: &Path, secret: Secret, copy: &Path, f: impl FnOnce(&Connect
     f(&conn)
 }
 
+/// Open (or create) a side database at `path`, locked with the same device
+/// key as the main store: Brahma sync keeps its rows and secrets in one.
+pub fn open_keyed(path: &Path, key: &[u8; 32]) -> Result<Connection> {
+    let conn = Connection::open(path)?;
+    apply_key(&conn, Secret::Key(key))?;
+    if conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0)).is_err() {
+        return Err(Error::WrongKey);
+    }
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    Ok(conn)
+}
+
 fn apply_key(conn: &Connection, secret: Secret) -> Result<()> {
     conn.pragma_update(None, "key", secret.sql())?;
     Ok(())
@@ -866,6 +878,21 @@ mod tests {
         assert_eq!(s.tasks().unwrap().len(), 1);
         assert!(!s.task(&t.id).unwrap().is_done());
         assert!(s.task(&next.id).is_err());
+    }
+
+    #[test]
+    fn side_databases_are_locked_with_the_device_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sync.db");
+        {
+            let c = open_keyed(&path, &KEY).unwrap();
+            c.execute_batch("CREATE TABLE t (x TEXT); INSERT INTO t VALUES ('kept');").unwrap();
+        }
+        let c = open_keyed(&path, &KEY).unwrap();
+        assert_eq!(c.query_row("SELECT x FROM t", [], |r| r.get::<_, String>(0)).unwrap(), "kept");
+        assert!(matches!(open_keyed(&path, &[1; 32]), Err(Error::WrongKey)));
+        let raw = std::fs::read(&path).unwrap();
+        assert!(!raw.windows(4).any(|w| w == b"kept"), "encrypted on disk");
     }
 
     #[test]
