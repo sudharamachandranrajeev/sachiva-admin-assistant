@@ -2,8 +2,9 @@
 Type=Application
 Name=Sachiva
 Comment=Admin support desk: priorities, deadlines and reminders
-Exec=sachiva
+Exec=sachiva %u
 Icon=sachiva
 Terminal=false
 Categories=Office;ProjectManagement;
 StartupWMClass=sachiva
+MimeType=x-scheme-handler/sachiva;

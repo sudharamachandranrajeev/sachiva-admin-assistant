@@ -7,8 +7,17 @@ use jiff::{Timestamp, ToSpan};
 
 use crate::model::{Repeat, Status, Task, Weekday};
 
+/// Namespace of the ids of recurring tasks' next copies.
+const NEXT_COPY: uuid::Uuid = uuid::Uuid::from_u128(0x5ac1_7a0a_6e57_4c0f_9a1d_2b3c_4d5e_6f70);
+
+/// The id of the copy of `task` due at `due`. The same on every device, so
+/// two devices finishing the same task make one next task, not two.
+pub fn next_id(task_id: &str, due: Timestamp) -> String {
+    uuid::Uuid::new_v5(&NEXT_COPY, format!("{task_id}|{}", due.as_second()).as_bytes()).to_string()
+}
+
 /// Mark `task` done at `now`. Returns the finished task and, for a recurring
-/// task, the next one (a new id, open, checklist cleared).
+/// task, the next one (open, checklist cleared, id from [`next_id`]).
 pub fn complete(task: &Task, now: Timestamp, tz: &TimeZone) -> (Task, Option<Task>) {
     let mut done = task.clone();
     done.status = Status::Done { at: now };
@@ -17,7 +26,7 @@ pub fn complete(task: &Task, now: Timestamp, tz: &TimeZone) -> (Task, Option<Tas
         let anchor = task.deadline();
         let due = next_after(r, anchor, now, tz)?;
         let mut n = task.clone();
-        n.id = uuid::Uuid::now_v7().to_string();
+        n.id = next_id(&task.id, due);
         if let (Some(a), Some(old)) = (task.appointment, anchor) {
             n.appointment = Some(a + (due.as_second() - old.as_second()).seconds());
         }
@@ -204,5 +213,24 @@ mod tests {
         assert_eq!(next.due, Some(at("2026-11-12T17:00:00Z")));
         assert!(!next.checklist[0].done);
         assert_eq!(next.status, Status::Open);
+    }
+
+    #[test]
+    fn next_copy_id_is_the_same_on_every_device() {
+        let mut t = Task::new("Stock check", at("2026-11-01T08:00:00Z"));
+        t.due = Some(at("2026-11-05T17:00:00Z"));
+        t.repeat = Some(Repeat::Weekly { every: 1, days: vec![] });
+        // Two devices finish it at different times in the same week.
+        let (_, a) = complete(&t, at("2026-11-05T15:00:00Z"), &london());
+        let (_, b) = complete(&t, at("2026-11-05T16:30:00Z"), &london());
+        let (a, b) = (a.unwrap(), b.unwrap());
+        assert_eq!(a.id, b.id);
+        assert_eq!(a.id, next_id(&t.id, at("2026-11-12T17:00:00Z")));
+        assert!(t.validate().is_ok() && a.validate().is_ok(), "a valid uuid");
+        // Another task or another occurrence gets another id.
+        let other = Task { id: uuid::Uuid::now_v7().to_string(), ..t.clone() };
+        assert_ne!(complete(&other, at("2026-11-05T15:00:00Z"), &london()).1.unwrap().id, a.id);
+        let late = complete(&t, at("2026-11-13T09:00:00Z"), &london()).1.unwrap();
+        assert_ne!(late.id, a.id, "finished after the next due: a later copy");
     }
 }

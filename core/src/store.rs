@@ -17,18 +17,24 @@ use crate::model::{Kind, Span, Task};
 use crate::recur;
 use crate::waitlist::{Figures, WaitList};
 
+mod acks;
+mod ai;
 pub mod calendar;
 mod clinic;
 pub mod focus;
 pub mod priority_learning;
 pub mod priority_levels;
 mod records;
+pub mod review;
+mod share;
+pub mod sync;
 mod work;
+mod worklog;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("database: {0}")]
-    Db(#[from] rusqlite::Error),
+    Db(#[source] rusqlite::Error),
     #[error("data: {0}")]
     Json(#[from] serde_json::Error),
     #[error("file: {0}")]
@@ -42,6 +48,16 @@ pub enum Error {
     /// A change the rules do not allow; the text is for the user.
     #[error("{0}")]
     Invalid(String),
+}
+
+impl From<rusqlite::Error> for Error {
+    /// A change the held-row triggers refused is said in plain words.
+    fn from(e: rusqlite::Error) -> Error {
+        match &e {
+            rusqlite::Error::SqliteFailure(_, Some(m)) if m == sync::HELD_EDIT => Error::Invalid(m.clone()),
+            _ => Error::Db(e),
+        }
+    }
 }
 
 /// What locks a database: the device key (raw, no key derivation), or a
@@ -74,11 +90,60 @@ pub struct Summary {
     pub clinic_slots: usize,
     pub templates: usize,
     pub focus_sessions: usize,
+    pub work_log_entries: usize,
+    pub work_log_stories: usize,
     /// When a job was last changed, if any.
     pub last_change: Option<Timestamp>,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// Triggers that put a changed row of each synced table in `sync_queue`, as
+/// (entity, id), in the same transaction as the change. Nothing is queued
+/// while sync is off or while a change from another device is applied.
+macro_rules! queue_triggers {
+    ($($table:literal => $entity:literal, $id:literal;)*) => {
+        concat!($(
+            "CREATE TRIGGER sync_", $table, "_insert AFTER INSERT ON ", $table,
+            " WHEN (SELECT enabled = 1 AND applying = 0 FROM sync_state) BEGIN
+                INSERT INTO sync_queue (entity, id) VALUES ('", $entity, "', new.", $id, ")
+                ON CONFLICT DO UPDATE SET n = n + 1;
+            END;
+            CREATE TRIGGER sync_", $table, "_update AFTER UPDATE ON ", $table,
+            " WHEN (SELECT enabled = 1 AND applying = 0 FROM sync_state) BEGIN
+                INSERT INTO sync_queue (entity, id) VALUES ('", $entity, "', new.", $id, ")
+                ON CONFLICT DO UPDATE SET n = n + 1;
+            END;
+            CREATE TRIGGER sync_", $table, "_delete AFTER DELETE ON ", $table,
+            " WHEN (SELECT enabled = 1 AND applying = 0 FROM sync_state) BEGIN
+                INSERT INTO sync_queue (entity, id) VALUES ('", $entity, "', old.", $id, ")
+                ON CONFLICT DO UPDATE SET n = n + 1;
+            END;
+            "
+        ),*)
+    };
+}
+
+/// Triggers that refuse a change here to a row held back from another device
+/// (made by a newer Sachiva): saving it would overwrite the newer version in
+/// the account. Changes from other devices (`applying`) still go through.
+macro_rules! held_triggers {
+    ($($table:literal => $entity:literal, $id:literal;)*) => {
+        concat!($(
+            "CREATE TRIGGER held_", $table, "_update BEFORE UPDATE ON ", $table,
+            " WHEN (SELECT applying = 0 FROM sync_state)
+                AND EXISTS (SELECT 1 FROM sync_held WHERE entity = '", $entity, "' AND id = old.", $id, ") BEGIN
+                SELECT RAISE(ABORT, 'This item was changed by a newer Sachiva. Update this device to edit it.');
+            END;
+            CREATE TRIGGER held_", $table, "_delete BEFORE DELETE ON ", $table,
+            " WHEN (SELECT applying = 0 FROM sync_state)
+                AND EXISTS (SELECT 1 FROM sync_held WHERE entity = '", $entity, "' AND id = old.", $id, ") BEGIN
+                SELECT RAISE(ABORT, 'This item was changed by a newer Sachiva. Update this device to edit it.');
+            END;
+            "
+        ),*)
+    };
+}
 
 /// Schema steps; index + 1 is the version they lead to. Never edit a step
 /// that has shipped: add a new one.
@@ -136,6 +201,132 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE priority_feedback (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);
      CREATE TABLE priority_config (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);",
     "CREATE TABLE calendar_imports (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);",
+    "CREATE TABLE work_log (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);
+     CREATE TABLE work_log_learning (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);",
+    // Full-text search over work-log entries, kept in step by triggers so every
+    // save, edit, archive and undo updates it too. Hidden "Add to log?" items.
+    "CREATE VIRTUAL TABLE work_log_fts USING fts5(id UNINDEXED, text, tokenize = 'porter unicode61 remove_diacritics 2');
+     INSERT INTO work_log_fts (id, text) SELECT id, json_extract(json, '$.text') FROM work_log;
+     CREATE TRIGGER work_log_fts_insert AFTER INSERT ON work_log BEGIN
+         INSERT INTO work_log_fts (id, text) VALUES (new.id, json_extract(new.json, '$.text'));
+     END;
+     CREATE TRIGGER work_log_fts_update AFTER UPDATE ON work_log BEGIN
+         DELETE FROM work_log_fts WHERE id = old.id;
+         INSERT INTO work_log_fts (id, text) VALUES (new.id, json_extract(new.json, '$.text'));
+     END;
+     CREATE TRIGGER work_log_fts_delete AFTER DELETE ON work_log BEGIN
+         DELETE FROM work_log_fts WHERE id = old.id;
+     END;
+     CREATE TABLE work_log_dismissed (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);",
+    // Milestones, saved once reached and never taken away, and gap suggestions
+    // the user snoozed.
+    "CREATE TABLE work_log_milestones (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);
+     CREATE TABLE work_log_snoozed (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);",
+    // 11: STAR stories drafted from work-log entries.
+    "CREATE TABLE work_log_stories (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);",
+    // 12: groundwork for sync. Counts and figures get ids that are the same
+    // on every device (filled in by `migrate`); a queue of rows changed here,
+    // filled by triggers while sync is on and no remote change is being
+    // applied; one running focus session per device instead of one in all.
+    concat!(
+        "ALTER TABLE counts ADD COLUMN uid TEXT;
+         CREATE UNIQUE INDEX counts_uid ON counts(uid);
+         ALTER TABLE figures ADD COLUMN uid TEXT;
+         CREATE UNIQUE INDEX figures_uid ON figures(uid);
+         CREATE TABLE sync_queue (
+             entity TEXT NOT NULL,
+             id TEXT NOT NULL,
+             n INTEGER NOT NULL DEFAULT 1,
+             PRIMARY KEY (entity, id)
+         ) WITHOUT ROWID;
+         CREATE TABLE sync_state (
+             one INTEGER PRIMARY KEY CHECK (one = 1),
+             enabled INTEGER NOT NULL DEFAULT 0,
+             applying INTEGER NOT NULL DEFAULT 0,
+             device TEXT NOT NULL
+         );
+         INSERT INTO sync_state (one, device) VALUES (1, lower(hex(randomblob(16))));
+         DROP INDEX focus_one_active;
+         UPDATE focus_sessions SET json = json_set(json, '$.device', (SELECT device FROM sync_state));
+         CREATE TRIGGER counts_need_uid BEFORE INSERT ON counts WHEN new.uid IS NULL BEGIN
+             SELECT RAISE(ABORT, 'counts.uid is required');
+         END;
+         CREATE TRIGGER figures_need_uid BEFORE INSERT ON figures WHEN new.uid IS NULL BEGIN
+             SELECT RAISE(ABORT, 'figures.uid is required');
+         END;
+         CREATE TRIGGER sync_kv_insert AFTER INSERT ON kv
+         WHEN new.key IN ('reminders.settings', 'work_log_pack', 'worklog.friday', 'worklog.friday.taken')
+             AND (SELECT enabled = 1 AND applying = 0 FROM sync_state) BEGIN
+             INSERT INTO sync_queue (entity, id) VALUES ('setting', new.key) ON CONFLICT DO UPDATE SET n = n + 1;
+         END;
+         CREATE TRIGGER sync_kv_update AFTER UPDATE ON kv
+         WHEN new.key IN ('reminders.settings', 'work_log_pack', 'worklog.friday', 'worklog.friday.taken')
+             AND (SELECT enabled = 1 AND applying = 0 FROM sync_state) BEGIN
+             INSERT INTO sync_queue (entity, id) VALUES ('setting', new.key) ON CONFLICT DO UPDATE SET n = n + 1;
+         END;
+         CREATE TRIGGER sync_kv_delete AFTER DELETE ON kv
+         WHEN old.key IN ('reminders.settings', 'work_log_pack', 'worklog.friday', 'worklog.friday.taken')
+             AND (SELECT enabled = 1 AND applying = 0 FROM sync_state) BEGIN
+             INSERT INTO sync_queue (entity, id) VALUES ('setting', old.key) ON CONFLICT DO UPDATE SET n = n + 1;
+         END;
+        ",
+        queue_triggers!(
+            "tasks" => "task", "id";
+            "waitlists" => "waitlist", "id";
+            "counts" => "count", "uid";
+            "figures" => "figures", "uid";
+            "task_templates" => "template", "id";
+            "clinic_entries" => "clinic_entry", "id";
+            "clinic_slots" => "clinic_slot", "id";
+            "focus_sessions" => "focus", "id";
+            "priority_feedback" => "priority_feedback", "id";
+            "priority_config" => "priority_config", "id";
+            "calendar_imports" => "calendar_import", "id";
+            "work_log" => "work_log", "id";
+            "work_log_learning" => "work_log_learning", "id";
+            "work_log_dismissed" => "work_log_dismissed", "id";
+            "work_log_milestones" => "work_log_milestone", "id";
+            "work_log_snoozed" => "work_log_snoozed", "id";
+            "work_log_stories" => "work_log_story", "id";
+        )
+    ),
+    // 13: rows held back from another device (made by a newer Sachiva), as
+    // the sync bridge lists them, and triggers that keep edits here off them.
+    concat!(
+        "CREATE TABLE sync_held (
+             entity TEXT NOT NULL,
+             id TEXT NOT NULL,
+             PRIMARY KEY (entity, id)
+         ) WITHOUT ROWID;
+        ",
+        held_triggers!(
+            "tasks" => "task", "id";
+            "waitlists" => "waitlist", "id";
+            "counts" => "count", "uid";
+            "figures" => "figures", "uid";
+            "task_templates" => "template", "id";
+            "clinic_entries" => "clinic_entry", "id";
+            "clinic_slots" => "clinic_slot", "id";
+            "focus_sessions" => "focus", "id";
+            "priority_feedback" => "priority_feedback", "id";
+            "priority_config" => "priority_config", "id";
+            "calendar_imports" => "calendar_import", "id";
+            "work_log" => "work_log", "id";
+            "work_log_learning" => "work_log_learning", "id";
+            "work_log_dismissed" => "work_log_dismissed", "id";
+            "work_log_milestones" => "work_log_milestone", "id";
+            "work_log_snoozed" => "work_log_snoozed", "id";
+            "work_log_stories" => "work_log_story", "id";
+            "kv" => "setting", "key";
+        )
+    ),
+    // 14: reminder moments answered (done, snoozed, dismissed) on any device,
+    // id `task_id:moment`, so every device stays quiet for them.
+    concat!(
+        "CREATE TABLE reminder_acks (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);",
+        queue_triggers!("reminder_acks" => "reminder_ack", "id";),
+        held_triggers!("reminder_acks" => "reminder_ack", "id";)
+    ),
 ];
 
 pub struct Store {
@@ -193,6 +384,9 @@ impl Store {
         for (i, step) in MIGRATIONS.iter().enumerate().skip(v as usize) {
             let tx = self.conn.transaction()?;
             tx.execute_batch(step)?;
+            if i + 1 == 12 {
+                sync::backfill_uids(&tx)?;
+            }
             tx.pragma_update(None, "user_version", i as i64 + 1)?;
             tx.commit()?;
         }
@@ -238,8 +432,14 @@ impl Store {
         let label = format!("finish “{}”", task.title);
         self.change(|tx, group| {
             put(tx, group, &done, &label, now)?;
+            // The next copy may already be here from another device that
+            // finished this task first; never overwrite what it holds now.
             if let Some(n) = &next {
-                put(tx, group, n, &label, now)?;
+                let known: bool =
+                    tx.query_row("SELECT EXISTS(SELECT 1 FROM tasks WHERE id = ?)", [&n.id], |r| r.get(0))?;
+                if !known {
+                    put(tx, group, n, &label, now)?;
+                }
             }
             Ok(())
         })?;
@@ -269,14 +469,22 @@ impl Store {
     /// Undo the last change (all rows it touched). `None` when nothing is left.
     pub fn undo(&mut self) -> Result<Option<Undone>> {
         let tx = self.conn.transaction()?;
-        let Some((group, label)) = tx
-            .query_row("SELECT group_id, label FROM history ORDER BY seq DESC LIMIT 1", [], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-            })
+        let Some((group, label, entity)) = tx
+            .query_row(
+                "SELECT group_id, label, entity FROM history ORDER BY group_id DESC, seq DESC LIMIT 1",
+                [],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+            )
             .optional()?
         else {
             return Ok(None);
         };
+        // A change whose rows were since changed on another device.
+        if entity == sync::REPLACED {
+            tx.execute("DELETE FROM history WHERE group_id = ?", [group])?;
+            tx.commit()?;
+            return Err(Error::Invalid(sync::UNDO_BLOCKED.into()));
+        }
         {
             let mut st = tx.prepare(
                 "SELECT task_id, before_json, before_deleted_at, entity, before_updated_at FROM history WHERE group_id = ? ORDER BY seq DESC",
@@ -321,19 +529,20 @@ impl Store {
     pub fn purge(&mut self, now: Timestamp, keep_days: i64) -> Result<usize> {
         let cut = (now - SignedDuration::from_hours(24 * keep_days)).as_second();
         let tx = self.conn.transaction()?;
+        // A job held back from a newer Sachiva stays until this device updates.
         // Counts go with their task once it leaves the trash for good.
         tx.execute(
-            "DELETE FROM counts WHERE task_id IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?)",
+            "DELETE FROM counts WHERE task_id IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?1 AND id NOT IN (SELECT id FROM sync_held WHERE entity = 'task'))",
             [cut],
         )?;
         // Focus records retain the task title, so purge them and their undo rows with the task.
-        tx.execute("DELETE FROM history WHERE entity = 'focus' AND task_id IN (SELECT id FROM focus_sessions WHERE json_extract(json, '$.taskId') IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?))", [cut])?;
-        tx.execute("DELETE FROM focus_sessions WHERE json_extract(json, '$.taskId') IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?)", [cut])?;
-        tx.execute("DELETE FROM history WHERE entity = 'priority_feedback' AND task_id IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?)", [cut])?;
-        tx.execute("DELETE FROM priority_feedback WHERE id IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?)", [cut])?;
-        tx.execute("DELETE FROM history WHERE entity = 'calendar_import' AND task_id IN (SELECT id FROM calendar_imports WHERE json_extract(json, '$.taskId') IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?))", [cut])?;
-        tx.execute("DELETE FROM calendar_imports WHERE json_extract(json, '$.taskId') IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?)", [cut])?;
-        let n = tx.execute("DELETE FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?", [cut])?;
+        tx.execute("DELETE FROM history WHERE entity = 'focus' AND task_id IN (SELECT id FROM focus_sessions WHERE json_extract(json, '$.taskId') IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?1 AND id NOT IN (SELECT id FROM sync_held WHERE entity = 'task')))", [cut])?;
+        tx.execute("DELETE FROM focus_sessions WHERE json_extract(json, '$.taskId') IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?1 AND id NOT IN (SELECT id FROM sync_held WHERE entity = 'task'))", [cut])?;
+        tx.execute("DELETE FROM history WHERE entity = 'priority_feedback' AND task_id IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?1 AND id NOT IN (SELECT id FROM sync_held WHERE entity = 'task'))", [cut])?;
+        tx.execute("DELETE FROM priority_feedback WHERE id IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?1 AND id NOT IN (SELECT id FROM sync_held WHERE entity = 'task'))", [cut])?;
+        tx.execute("DELETE FROM history WHERE entity = 'calendar_import' AND task_id IN (SELECT id FROM calendar_imports WHERE json_extract(json, '$.taskId') IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?1 AND id NOT IN (SELECT id FROM sync_held WHERE entity = 'task')))", [cut])?;
+        tx.execute("DELETE FROM calendar_imports WHERE json_extract(json, '$.taskId') IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?1 AND id NOT IN (SELECT id FROM sync_held WHERE entity = 'task'))", [cut])?;
+        let n = tx.execute("DELETE FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?1 AND id NOT IN (SELECT id FROM sync_held WHERE entity = 'task')", [cut])?;
         tx.execute("DELETE FROM history WHERE at < ?", [cut])?;
         tx.commit()?;
         Ok(n)
@@ -417,31 +626,47 @@ impl Store {
         let total: i64 =
             tx.query_row("SELECT coalesce(sum(delta), 0) FROM counts WHERE task_id = ?", [task_id], |r| r.get(0))?;
         counts::check_entry(delta, note, total).map_err(Error::Invalid)?;
+        let uid = uuid::Uuid::now_v7().to_string();
         tx.execute(
-            "INSERT INTO counts (task_id, at, delta, note) VALUES (?, ?, ?, ?)",
-            params![task_id, now.as_second(), delta, note.trim()],
+            "INSERT INTO counts (task_id, at, delta, note, uid) VALUES (?, ?, ?, ?, ?)",
+            params![task_id, now.as_second(), delta, note.trim(), uid],
         )?;
         let id = tx.last_insert_rowid();
         tx.commit()?;
-        Ok(Count { id, task_id: task_id.into(), at: now, delta, note: note.trim().into() })
+        Ok(Count { id, uid, task_id: task_id.into(), at: now, delta, note: note.trim().into() })
     }
 
     /// Counts with `at >= since`, all tasks, oldest first.
     pub fn counts_since(&self, since: Timestamp) -> Result<Vec<Count>> {
         let mut st =
-            self.conn.prepare("SELECT id, task_id, at, delta, note FROM counts WHERE at >= ? ORDER BY at, id")?;
+            self.conn.prepare("SELECT id, task_id, at, delta, note, uid FROM counts WHERE at >= ? ORDER BY at, uid")?;
         let rows = st.query_map([since.as_second()], |r| {
-            Ok(Count { id: r.get(0)?, task_id: r.get(1)?, at: ts(r.get(2)?), delta: r.get(3)?, note: r.get(4)? })
+            Ok(Count {
+                id: r.get(0)?,
+                task_id: r.get(1)?,
+                at: ts(r.get(2)?),
+                delta: r.get(3)?,
+                note: r.get(4)?,
+                uid: r.get(5)?,
+            })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Every count of one task, oldest first.
     pub fn counts_of(&self, task_id: &str) -> Result<Vec<Count>> {
-        let mut st =
-            self.conn.prepare("SELECT id, task_id, at, delta, note FROM counts WHERE task_id = ? ORDER BY at, id")?;
+        let mut st = self
+            .conn
+            .prepare("SELECT id, task_id, at, delta, note, uid FROM counts WHERE task_id = ? ORDER BY at, uid")?;
         let rows = st.query_map([task_id], |r| {
-            Ok(Count { id: r.get(0)?, task_id: r.get(1)?, at: ts(r.get(2)?), delta: r.get(3)?, note: r.get(4)? })
+            Ok(Count {
+                id: r.get(0)?,
+                task_id: r.get(1)?,
+                at: ts(r.get(2)?),
+                delta: r.get(3)?,
+                note: r.get(4)?,
+                uid: r.get(5)?,
+            })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -494,20 +719,29 @@ impl Store {
         let list = self.waitlist(&f.list_id)?;
         f.validate(&list).map_err(Error::Invalid)?;
         self.conn.execute(
-            "INSERT INTO figures (list_id, span, start, json, saved_at) VALUES (?, ?, ?, ?, ?)",
-            params![f.list_id, span_key(f.span), f.start.to_string(), serde_json::to_string(f)?, now.as_second()],
+            "INSERT INTO figures (list_id, span, start, json, saved_at, uid) VALUES (?, ?, ?, ?, ?, ?)",
+            params![
+                f.list_id,
+                span_key(f.span),
+                f.start.to_string(),
+                serde_json::to_string(f)?,
+                now.as_second(),
+                uuid::Uuid::now_v7().to_string()
+            ],
         )?;
         Ok(())
     }
 
     /// The newest figures for each list and period of `span` from `from`
     /// to `to` (period starts, inclusive), ordered by list then period.
+    /// Newest by save time, so every device picks the same save.
     pub fn figures(&self, span: Span, from: jiff::civil::Date, to: jiff::civil::Date) -> Result<Vec<Figures>> {
         let mut st = self.conn.prepare(
-            "SELECT f.json FROM figures f
-             JOIN (SELECT max(seq) AS seq FROM figures WHERE span = ?1 AND start >= ?2 AND start <= ?3
-                   GROUP BY list_id, start) m ON m.seq = f.seq
-             ORDER BY f.list_id, f.start",
+            "SELECT json FROM (
+                 SELECT json, list_id, start, row_number() OVER (
+                     PARTITION BY list_id, start ORDER BY saved_at DESC, uid DESC) AS n
+                 FROM figures WHERE span = ?1 AND start >= ?2 AND start <= ?3)
+             WHERE n = 1 ORDER BY list_id, start",
         )?;
         let rows =
             st.query_map(params![span_key(span), from.to_string(), to.to_string()], |r| r.get::<_, String>(0))?;
@@ -533,7 +767,10 @@ fn put(tx: &rusqlite::Transaction, group: i64, task: &Task, label: &str, now: Ti
     }
     if let Some(id) = &task.priority_level {
         let config = priority_levels::load_config(tx)?;
-        if !config.levels.iter().any(|p| &p.id == id) || crate::model::Importance::from_id(id).is_some() {
+        // A level removed on another device may stay on a job edited here
+        // (it shows as the default level) until the user picks another.
+        let kept = previous.as_ref().is_some_and(|p| p.priority_level.as_ref() == Some(id));
+        if (!kept && !config.levels.iter().any(|p| &p.id == id)) || crate::model::Importance::from_id(id).is_some() {
             return Err(Error::Invalid("Choose an existing custom priority level.".into()));
         }
     }
@@ -601,7 +838,24 @@ fn export_conn(conn: &Connection, path: &Path, secret: Secret) -> Result<()> {
     conn.execute("ATTACH DATABASE ?1 AS backup KEY ?2", params![p, secret.sql()])?;
     let r = conn
         .query_row("SELECT sqlcipher_export('backup')", [], |_| Ok(()))
-        .and_then(|_| conn.execute_batch(&format!("PRAGMA backup.user_version = {version}")));
+        .and_then(|_| conn.execute_batch(&format!("PRAGMA backup.user_version = {version}")))
+        .and_then(|_| {
+            // A copy never carries this device's place in sync: restored, it
+            // starts with sync off and nothing queued, and the sync bridge
+            // reconciles it with the account as a device that already has data.
+            if version >= 13 {
+                conn.execute_batch(
+                    "DELETE FROM backup.sync_queue; DELETE FROM backup.sync_held;
+                     UPDATE backup.sync_state SET enabled = 0, applying = 0;",
+                )
+            } else if version >= 12 {
+                conn.execute_batch(
+                    "DELETE FROM backup.sync_queue; UPDATE backup.sync_state SET enabled = 0, applying = 0;",
+                )
+            } else {
+                Ok(())
+            }
+        });
     conn.execute("DETACH DATABASE backup", [])?;
     Ok(r?)
 }
@@ -619,6 +873,8 @@ fn summarise(conn: &Connection) -> Result<Summary> {
         clinic_slots: 0,
         templates: 0,
         focus_sessions: 0,
+        work_log_entries: 0,
+        work_log_stories: 0,
         last_change: None,
     };
     if schema >= 3 {
@@ -635,6 +891,16 @@ fn summarise(conn: &Connection) -> Result<Summary> {
     if schema >= 5 {
         sum.focus_sessions = conn.query_row("SELECT count(*) FROM focus_sessions", [], |r| r.get(0))?;
         let latest: Option<i64> = conn.query_row("SELECT max(updated_at) FROM focus_sessions", [], |r| r.get(0))?;
+        sum.last_change = sum.last_change.max(latest.map(ts));
+    }
+    if schema >= 8 {
+        sum.work_log_entries = conn.query_row("SELECT count(*) FROM work_log", [], |r| r.get(0))?;
+        let latest: Option<i64> = conn.query_row("SELECT max(updated_at) FROM work_log", [], |r| r.get(0))?;
+        sum.last_change = sum.last_change.max(latest.map(ts));
+    }
+    if schema >= 11 {
+        sum.work_log_stories = conn.query_row("SELECT count(*) FROM work_log_stories", [], |r| r.get(0))?;
+        let latest: Option<i64> = conn.query_row("SELECT max(updated_at) FROM work_log_stories", [], |r| r.get(0))?;
         sum.last_change = sum.last_change.max(latest.map(ts));
     }
     for row in rows {
@@ -689,6 +955,18 @@ fn with_copy<T>(src: &Path, secret: Secret, copy: &Path, f: impl FnOnce(&Connect
         return Err(Error::TooNew(v));
     }
     f(&conn)
+}
+
+/// Open (or create) a side database at `path`, locked with the same device
+/// key as the main store: Brahma sync keeps its rows and secrets in one.
+pub fn open_keyed(path: &Path, key: &[u8; 32]) -> Result<Connection> {
+    let conn = Connection::open(path)?;
+    apply_key(&conn, Secret::Key(key))?;
+    if conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0)).is_err() {
+        return Err(Error::WrongKey);
+    }
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    Ok(conn)
 }
 
 fn apply_key(conn: &Connection, secret: Secret) -> Result<()> {
@@ -825,6 +1103,41 @@ mod tests {
         assert_eq!(s.tasks().unwrap().len(), 1);
         assert!(!s.task(&t.id).unwrap().is_done());
         assert!(s.task(&next.id).is_err());
+    }
+
+    #[test]
+    fn finishing_never_overwrites_a_next_copy_already_here() {
+        let mut s = Store::memory().unwrap();
+        let now = at("2026-11-04T09:00:00Z");
+        let mut t = Task::new("Stock check", now);
+        t.due = Some(at("2026-11-04T16:00:00Z"));
+        t.repeat = Some(Repeat::Weekly { every: 1, days: vec![] });
+        s.save(&t, now).unwrap();
+        // Another device finished it first and already edited the next copy.
+        let tz = TimeZone::get("Europe/London").unwrap();
+        let (_, theirs) = recur::complete(&t, now, &tz);
+        let mut theirs = theirs.unwrap();
+        theirs.notes = "Moved to the back store".into();
+        s.save(&theirs, now).unwrap();
+        let next = s.complete(&t.id, at("2026-11-04T10:00:00Z"), &tz).unwrap().unwrap();
+        assert_eq!(next.id, theirs.id);
+        assert_eq!(s.task(&theirs.id).unwrap().notes, "Moved to the back store");
+        assert_eq!(s.tasks().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn side_databases_are_locked_with_the_device_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sync.db");
+        {
+            let c = open_keyed(&path, &KEY).unwrap();
+            c.execute_batch("CREATE TABLE t (x TEXT); INSERT INTO t VALUES ('kept');").unwrap();
+        }
+        let c = open_keyed(&path, &KEY).unwrap();
+        assert_eq!(c.query_row("SELECT x FROM t", [], |r| r.get::<_, String>(0)).unwrap(), "kept");
+        assert!(matches!(open_keyed(&path, &[1; 32]), Err(Error::WrongKey)));
+        let raw = std::fs::read(&path).unwrap();
+        assert!(!raw.windows(4).any(|w| w == b"kept"), "encrypted on disk");
     }
 
     #[test]

@@ -3,13 +3,19 @@
 //! it running so reminders arrive with the window closed; on Android the
 //! next few days of reminders are handed to the system as exact alarms.
 
+mod ai;
 mod calendar;
 mod clinic;
 mod data;
 mod focus;
+mod remind;
+mod review;
+mod share;
+mod sync;
 mod targets;
 mod update;
 mod work;
+mod worklog;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -19,10 +25,11 @@ use sachiva_core::dashboard::{self, Dashboard};
 use sachiva_core::jiff::tz::TimeZone;
 use sachiva_core::jiff::{SignedDuration, Timestamp};
 use sachiva_core::model::{Importance, Status, Task};
-use sachiva_core::reminders::{self, Reminder};
+use sachiva_core::reminders::{self, AckAction};
 use sachiva_core::store::{Store, Trashed};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
+#[cfg(mobile)]
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_sachiva_device::{AlarmAccess, DeviceExt, KeyStorage, from_hex, to_hex};
 
@@ -103,6 +110,7 @@ impl App {
         drop(inner);
         let _ = self.with(|s| {
             s.purge(now, TRASH_DAYS)?;
+            s.prune_reminder_acks(now)?;
             s.set("maintenance.day", &today)
         });
     }
@@ -136,6 +144,13 @@ fn status(state: State<App>) -> StatusView {
         notice: inner.notice.take(),
         setup_done,
     }
+}
+
+/// This device's id, which its focus sessions carry. It changes once, at
+/// the first sync, to the sync client's id.
+#[tauri::command]
+fn this_device(state: State<App>) -> CommandResult<String> {
+    state.with(|s| s.device_id())
 }
 
 #[tauri::command]
@@ -283,7 +298,11 @@ fn suggest_priority(
 
 #[tauri::command]
 fn complete(app: AppHandle, state: State<App>, id: String) -> CommandResult<()> {
-    state.with(|s| s.complete(&id, Timestamp::now(), &state.tz))?;
+    let now = Timestamp::now();
+    let moment = remind::current(&state, &id, now);
+    state.with(|s| s.complete(&id, now, &state.tz))?;
+    // The reminder it answers goes quiet on every device.
+    remind::ack_current(&state, &id, moment, AckAction::Done, None);
     changed(&app);
     Ok(())
 }
@@ -341,12 +360,16 @@ fn snooze(app: AppHandle, state: State<App>, id: String, minutes: i64) -> Comman
         return Err("Snooze for between a minute and two weeks.".into());
     }
     let now = Timestamp::now();
+    let until = now + SignedDuration::from_mins(minutes);
+    let moment = remind::current(&state, &id, now);
     state.with(|s| {
         let mut t = s.task(&id)?;
-        t.snoozed_until = Some(now + SignedDuration::from_mins(minutes));
+        t.snoozed_until = Some(until);
         // Not an edit: keep updated_at so the quiet-after-edit rule is not reset.
         s.save(&t, now)
     })?;
+    // Every device stays quiet until then, even if the job is edited elsewhere meanwhile.
+    remind::ack_current(&state, &id, moment, AckAction::Snoozed, Some(until));
     changed(&app);
     Ok(())
 }
@@ -396,115 +419,10 @@ fn open_battery_settings(app: AppHandle) -> CommandResult<()> {
 /// Data changed: tell the UI and plan reminders again.
 fn changed(app: &AppHandle) {
     let _ = app.emit("changed", ());
+    share::poke(app);
+    sync::poke(app);
     #[cfg(mobile)]
-    schedule_alarms(app);
-}
-
-/// Reminders due in `(from, to]`, at most one per task (the latest).
-fn due_reminders(state: &App, from: Timestamp, to: Timestamp) -> Vec<Reminder> {
-    let settings = state.settings();
-    let Ok((tasks, levels)) = state.with(|s| Ok((s.tasks()?, s.priority_levels()?))) else { return Vec::new() };
-    let mut due: Vec<Reminder> = sachiva_core::priority::rank_with_levels(&tasks, to, &levels)
-        .into_iter()
-        .filter_map(|(t, p)| reminders::between(t, &p, from, to, &settings, &state.tz).pop())
-        .collect();
-    // Targets are not ranked; behind-pace nudges come separately, the latest per target.
-    let mut pace = targets::pace_reminders(state, from, to, &settings);
-    pace.extend(clinic::planned(state, from, to, &settings));
-    pace.sort_by_key(|r| r.at);
-    for r in pace.into_iter().rev() {
-        if !due.iter().any(|d| d.task_id == r.task_id) {
-            due.push(r);
-        }
-    }
-    due
-}
-
-#[cfg(desktop)]
-fn reminder_loop(app: AppHandle) {
-    std::thread::spawn(move || {
-        loop {
-            let state = app.state::<App>();
-            state.maintain();
-            let now = Timestamp::now();
-            let last: Option<Timestamp> = state.with(|s| s.get("reminders.lastTick")).ok().flatten();
-            // After a long time closed, catch up on the last day only, one per job.
-            let from = last.unwrap_or(now - SignedDuration::from_secs(60)).max(now - SignedDuration::from_hours(24));
-            for r in due_reminders(&state, from, now) {
-                let title = if r.urgent { format!("Urgent · {}", r.title) } else { r.title.clone() };
-                let _ = app.notification().builder().title(title).body(r.body).show();
-            }
-            let _ = state.with(|s| s.set("reminders.lastTick", &now));
-            std::thread::sleep(std::time::Duration::from_secs(30));
-        }
-    });
-}
-
-/// Android: hand the next days' reminders to the system as exact alarms.
-#[cfg(mobile)]
-fn schedule_alarms(app: &AppHandle) {
-    use tauri_plugin_notification::Schedule;
-    const DAYS: i64 = 3;
-    const MAX: usize = 400;
-    let state = app.state::<App>();
-    let now = Timestamp::now();
-    let settings = state.settings();
-    let Ok((tasks, levels)) = state.with(|s| Ok((s.tasks()?, s.priority_levels()?))) else { return };
-    let mut all: Vec<Reminder> = sachiva_core::priority::rank_with_levels(&tasks, now, &levels)
-        .into_iter()
-        .flat_map(|(t, p)| {
-            reminders::between(t, &p, now, now + SignedDuration::from_hours(24 * DAYS), &settings, &state.tz)
-        })
-        .collect();
-    all.extend(targets::pace_reminders(&state, now, now + SignedDuration::from_hours(24 * DAYS), &settings));
-    all.extend(clinic::planned(&state, now, now + SignedDuration::from_hours(24 * DAYS), &settings));
-    all.sort_by_key(|r| r.at);
-    all.truncate(MAX);
-
-    let old: Vec<i32> = state.with(|s| s.get("reminders.scheduled")).ok().flatten().unwrap_or_default();
-    let _ = app.notification().cancel(old);
-    let at = |t: Timestamp| time::OffsetDateTime::from_unix_timestamp(t.as_second()).ok();
-    let mut ids = Vec::new();
-    for (i, r) in all.iter().enumerate() {
-        let Some(date) = at(r.at) else { continue };
-        let id = 1000 + i as i32;
-        let mut b = app
-            .notification()
-            .builder()
-            .id(id)
-            .title(&r.title)
-            .body(&r.body)
-            .channel_id(if r.urgent { "urgent" } else { "reminders" })
-            .schedule(Schedule::At { date, repeating: false, allow_while_idle: true });
-        if r.urgent {
-            b = b.ongoing();
-        } else {
-            b = b.auto_cancel();
-        }
-        if b.show().is_ok() {
-            ids.push(id);
-        }
-    }
-    // Alarms are planned only a few days ahead: a nudge to open the app keeps them going.
-    let open_clinic_slot = state
-        .with(|s| Ok(s.clinic_slots()?.iter().any(|s| s.state == sachiva_core::clinic::SlotState::Open)))
-        .unwrap_or(false);
-    if (tasks.iter().any(|t| !t.is_done()) || open_clinic_slot)
-        && let Some(date) = at(now + SignedDuration::from_hours(24 * DAYS - 2))
-    {
-        let id = 999;
-        let _ = app
-            .notification()
-            .builder()
-            .id(id)
-            .title("Open Sachiva to keep reminders coming")
-            .body("Reminders are planned a few days ahead. Opening the app plans the next days.")
-            .channel_id("reminders")
-            .schedule(Schedule::At { date, repeating: false, allow_while_idle: true })
-            .show();
-        ids.push(id);
-    }
-    let _ = state.with(|s| s.set("reminders.scheduled", &ids));
+    remind::schedule_alarms(app);
 }
 
 #[cfg(mobile)]
@@ -540,7 +458,11 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
     }
     tray.on_menu_event(|app, e| match e.id.as_ref() {
         "open" => show(app),
-        "quit" => app.exit(0),
+        "quit" => {
+            // Send what waits first, but never hold up quitting for long.
+            sync::flush_before_exit(app, std::time::Duration::from_secs(5));
+            app.exit(0)
+        }
         _ => {}
     })
     .on_tray_icon_event(|tray, e| {
@@ -550,6 +472,31 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
     })
     .build(app)?;
     Ok(())
+}
+
+/// Pairing links the system opens Sachiva with: at start and while it runs.
+fn links(app: &AppHandle) {
+    use tauri_plugin_deep_link::DeepLinkExt;
+    // An AppImage or the Windows portable zip has no installer to tell the
+    // system about `sachiva://`; register it from here. Installed packages
+    // (NSIS, the Arch package, .deb) declare it themselves.
+    #[cfg(desktop)]
+    if matches!(update::install_kind(), update::InstallKind::AppImage | update::InstallKind::Portable) {
+        let _ = app.deep_link().register_all();
+    }
+    if let Ok(Some(urls)) = app.deep_link().get_current()
+        && let Some(url) = urls.first()
+    {
+        sync::opened(app, url.as_str());
+    }
+    let handle = app.clone();
+    app.deep_link().on_open_url(move |event| {
+        if let Some(url) = event.urls().first() {
+            sync::opened(&handle, url.as_str());
+            #[cfg(desktop)]
+            show(&handle);
+        }
+    });
 }
 
 #[cfg(desktop)]
@@ -568,23 +515,25 @@ pub fn run() {
         println!("Sachiva {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    let mut builder = tauri::Builder::default();
+    let builder = tauri::Builder::default();
     #[cfg(desktop)]
-    {
-        builder = builder
-            .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show(app)))
-            .plugin(tauri_plugin_autostart::init(
-                tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-                Some(vec!["--hidden"]),
-            ))
-            .plugin(tauri_plugin_updater::Builder::new().build());
-    }
+    let builder = builder
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show(app)))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--hidden"]),
+        ))
+        .plugin(tauri_plugin_updater::Builder::new().build());
     builder
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_sachiva_device::init())
+        // `sachiva://pair` links: a phone's camera scanning the Add a device
+        // code, or a clicked link. On computers a second start hands its
+        // link to the running Sachiva (single instance, above).
+        .plugin(tauri_plugin_deep_link::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -595,6 +544,10 @@ pub fn run() {
                 let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
             }
             let tz = TimeZone::try_system().unwrap_or(TimeZone::UTC);
+            app.manage(ai::AiState::default());
+            app.manage(sync::Sync::default());
+            app.manage(sync::Opened::default());
+            links(app.handle());
             app.manage(App {
                 inner: Mutex::new(Inner { store: None, key: None, key_storage: None, problem: None, notice: None }),
                 dir,
@@ -602,6 +555,11 @@ pub fn run() {
             });
             let handle = app.handle().clone();
             app.state::<App>().unlock(&handle);
+            // Refreshes the shared work log now and after changes; idle
+            // until the user turns on the file or signs in to sync.
+            share::start(&handle);
+            // Syncs records in the background once signed in; idle before.
+            sync::start(&handle);
             #[cfg(desktop)]
             {
                 use tauri_plugin_autostart::ManagerExt;
@@ -617,7 +575,7 @@ pub fn run() {
                 {
                     let _ = w.hide();
                 }
-                reminder_loop(handle.clone());
+                remind::start(handle.clone());
             }
             #[cfg(mobile)]
             {
@@ -631,19 +589,40 @@ pub fn run() {
                 }
                 create_channels(&handle);
                 app.state::<App>().maintain();
-                schedule_alarms(&handle);
+                remind::schedule_alarms(&handle);
+                remind::start(&handle);
             }
             Ok(())
         })
         .on_window_event(|window, event| {
             // Closing the window keeps Sachiva in the tray, so reminders still arrive.
             #[cfg(desktop)]
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    sync::flush(window.app_handle());
+                }
+                tauri::WindowEvent::Focused(focused) => {
+                    remind::used();
+                    if *focused {
+                        sync::resumed(window.app_handle());
+                    }
+                }
+                _ => {}
             }
             #[cfg(mobile)]
-            let _ = (window, event);
+            match event {
+                tauri::WindowEvent::Suspended => {
+                    sync::flush(window.app_handle());
+                    remind::foreground(window.app_handle(), false);
+                }
+                tauri::WindowEvent::Resumed => {
+                    sync::resumed(window.app_handle());
+                    remind::foreground(window.app_handle(), true);
+                }
+                _ => {}
+            }
         })
         .invoke_handler(tauri::generate_handler![
             status,
@@ -654,6 +633,74 @@ pub fn run() {
             focus::focus_sessions,
             focus::start_focus,
             focus::stop_focus,
+            worklog::work_log,
+            worklog::work_log_catalogue,
+            worklog::log_done,
+            worklog::edit_work_log_text,
+            worklog::fix_work_log,
+            worklog::archive_work_log,
+            worklog::work_log_totals,
+            worklog::work_log_timeline,
+            worklog::work_log_offers,
+            worklog::add_work_log_offer,
+            worklog::dismiss_work_log_offer,
+            worklog::work_log_achievements,
+            worklog::snooze_work_log_gap,
+            worklog::get_friday_prompt,
+            worklog::set_friday_prompt,
+            worklog::friday_opens_log,
+            review::work_log_topics,
+            review::work_log_talk,
+            review::work_log_stories,
+            review::draft_work_log_story,
+            review::save_work_log_story,
+            review::answer_work_log_story,
+            review::delete_work_log_story,
+            review::work_log_months,
+            review::get_work_log_bands,
+            review::set_work_log_bands,
+            review::work_log_pack,
+            review::export_appraisal_pack,
+            ai::get_ai_help,
+            ai::set_ai_help,
+            ai::ai_check,
+            ai::ai_prepare,
+            ai::ai_send,
+            ai::ai_stop,
+            ai::ai_cancel,
+            ai::ai_sent_log,
+            ai::clear_ai_sent_log,
+            ai::accept_work_log_polish,
+            share::share_status,
+            share::share_pick_folder,
+            share::share_write_now,
+            share::share_keep_up_to_date,
+            share::share_save_copy,
+            sync::sync_status,
+            sync::sync_sign_in,
+            sync::sync_recovery,
+            sync::sync_link,
+            sync::sync_join_check,
+            sync::sync_cancel_join,
+            sync::sync_now,
+            sync::sync_replaced,
+            sync::sync_restore_replaced,
+            sync::sync_dismiss_replaced,
+            sync::sync_pull,
+            sync::sync_first,
+            sync::sync_devices,
+            sync::sync_check,
+            sync::sync_rename_device,
+            sync::sync_open_tailscale,
+            sync::sync_add_device,
+            sync::sync_add_device_check,
+            sync::sync_add_device_answer,
+            sync::sync_add_device_close,
+            sync::sync_opened_link,
+            this_device,
+            clinic::clinic_clashes,
+            clinic::resolve_clinic_clash,
+            sync::sync_sign_out,
             done_tasks,
             new_task,
             save_task,
@@ -672,6 +719,10 @@ pub fn run() {
             check_text,
             get_settings,
             set_settings,
+            remind::reminder_device,
+            remind::set_reminder_device,
+            remind::recent_reminders,
+            remind::dismiss_reminder,
             setup_done,
             autostart,
             set_autostart,

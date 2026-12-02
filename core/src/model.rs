@@ -4,6 +4,9 @@
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+/// Unknown fields of a synced record, kept as they came.
+pub type Extra = serde_json::Map<String, serde_json::Value>;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum Importance {
@@ -160,6 +163,9 @@ pub struct Task {
     pub snoozed_until: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    /// Fields written by a newer Sachiva, kept so saving here does not drop them.
+    #[serde(flatten)]
+    pub extra: crate::model::Extra,
 }
 
 impl Task {
@@ -185,6 +191,7 @@ impl Task {
             snoozed_until: None,
             created_at: now,
             updated_at: now,
+            extra: Default::default(),
         }
     }
 
@@ -348,5 +355,48 @@ mod tests {
         let t: Task = serde_json::from_str(old).unwrap();
         assert_eq!(t.kind, Kind::Generic);
         assert_eq!(t.activity_name(), "x");
+    }
+
+    /// A record written by a newer Sachiva keeps the fields this one does
+    /// not know when it is read, changed and written again.
+    #[test]
+    fn unknown_fields_survive_a_round_trip() {
+        fn round_trip<T: serde::de::DeserializeOwned + Serialize>(json: serde_json::Value, edit: impl FnOnce(&mut T)) {
+            let mut v: T = serde_json::from_value(json.clone()).unwrap();
+            edit(&mut v);
+            let back = serde_json::to_value(&v).unwrap();
+            assert_eq!(back["fromTheFuture"], json["fromTheFuture"], "{json}");
+            assert_eq!(back["nested"], serde_json::json!({"a": [1, 2]}));
+        }
+        let now: Timestamp = "2026-11-04T09:00:00Z".parse().unwrap();
+        let mut task = serde_json::to_value(Task::new("Order gloves", now)).unwrap();
+        task["fromTheFuture"] = "kept".into();
+        task["nested"] = serde_json::json!({"a": [1, 2]});
+        round_trip::<Task>(task, |t| t.title = "Order gloves, size M".into());
+
+        let mut list = serde_json::to_value(crate::waitlist::WaitList::new("Clinic A")).unwrap();
+        list["fromTheFuture"] = 3.into();
+        list["nested"] = serde_json::json!({"a": [1, 2]});
+        round_trip::<crate::waitlist::WaitList>(list, |l| l.archived = true);
+
+        let entry = crate::clinic::Entry::new("l".into(), "REF-A1".into(), "2026-11-05".parse().unwrap(), now);
+        let mut entry = serde_json::to_value(entry).unwrap();
+        entry["fromTheFuture"] = true.into();
+        entry["nested"] = serde_json::json!({"a": [1, 2]});
+        round_trip::<crate::clinic::Entry>(entry, |e| e.revision += 1);
+
+        let mut bands = serde_json::to_value(crate::worklog::review::Bands::default()).unwrap();
+        bands["fromTheFuture"] = "x".into();
+        bands["nested"] = serde_json::json!({"a": [1, 2]});
+        round_trip::<crate::worklog::review::Bands>(bands, |b| b.my_band = "Band 3".into());
+
+        let mut settings = serde_json::to_value(crate::reminders::Settings::default()).unwrap();
+        settings["fromTheFuture"] = "x".into();
+        settings["nested"] = serde_json::json!({"a": [1, 2]});
+        round_trip::<crate::reminders::Settings>(settings, |s| s.weekends = true);
+
+        // Nothing extra is written for a record with no unknown fields.
+        let plain = serde_json::to_value(Task::new("x", now)).unwrap();
+        assert!(plain.get("extra").is_none());
     }
 }

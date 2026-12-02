@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "work-log-v1.schema.json",
+  "title": "Sachiva work-log message, version 1",
+  "description": "What Sachiva shares with Udyoga and Vidya: the last 24 months of the work log, pseudonymised. Written as the file sachiva-work-log.json and as the `log` column of the Brahma sync row bridge_work_log/sachiva.worklog. Readers must ignore fields they do not know, so every object allows more properties.",
+  "type": "object",
+  "required": ["v", "source", "asOf", "window", "entries", "counts", "achievements", "gap", "stories"],
+  "properties": {
+    "v": { "const": 1, "description": "Message version." },
+    "source": { "const": "sachiva", "description": "The app that wrote it." },
+    "asOf": { "$ref": "#/$defs/date", "description": "The day the message was built for; the end of the window." },
+    "window": {
+      "type": "object",
+      "description": "The days covered, both ends included: the 24 months up to asOf.",
+      "required": ["from", "to"],
+      "properties": {
+        "from": { "$ref": "#/$defs/date" },
+        "to": { "$ref": "#/$defs/date" }
+      }
+    },
+    "entries": { "type": "array", "items": { "$ref": "#/$defs/entry" }, "description": "Oldest first. Archived entries are left out." },
+    "counts": { "type": "array", "items": { "$ref": "#/$defs/count" }, "description": "Month totals, then year totals; each oldest first, then by activity and unit." },
+    "achievements": { "type": "array", "items": { "$ref": "#/$defs/achievement" }, "description": "Milestones reached inside the window, in Sachiva's milestone id order." },
+    "gap": { "anyOf": [{ "$ref": "#/$defs/gap" }, { "type": "null" }], "description": "The one current gap suggestion, or null." },
+    "stories": { "type": "array", "items": { "$ref": "#/$defs/story" }, "description": "STAR drafts that draw on at least one entry in the window, by id." },
+    "profile": { "$ref": "#/$defs/profile", "description": "Present only when the user set a band." }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "maybeText": { "type": ["string", "null"] },
+    "maybeNumber": { "type": ["number", "null"] },
+    "activity": {
+      "type": "string",
+      "enum": ["booking", "cancellation_slots", "waiting_list", "chasing", "procurement", "reporting", "patient_contact", "information_governance", "improvement", "supporting_colleagues", "own_learning", "complaints", "meetings", "health_safety", "correspondence", "other"]
+    },
+    "competency": {
+      "type": "string",
+      "description": "Udyoga's 12 competency ids.",
+      "enum": ["prioritising", "accuracy", "communication", "teamwork", "problem_solving", "improvement", "service", "confidentiality", "systems", "supporting", "pressure", "values"]
+    },
+    "ksf": {
+      "type": "string",
+      "description": "An NHS KSF dimension id.",
+      "enum": ["core1", "core2", "core3", "core4", "core5", "core6", "hwb1", "hwb2", "hwb3", "hwb4", "hwb5", "hwb6", "hwb7", "hwb8", "hwb9", "hwb10", "ef1", "ef2", "ef3", "ik1", "ik2", "ik3", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8"]
+    },
+    "polarity": { "type": "string", "enum": ["positive", "negative", "neutral"] },
+    "scopeLevel": { "type": "string", "enum": ["team", "clinic", "site", "multi_site", "service", "organisation"] },
+    "sourceKind": { "type": "string", "enum": ["task", "clinicSlots", "delivery", "procurement", "focus"] },
+    "milestoneKind": { "type": "string", "enum": ["amount", "times", "bestMonth", "firstActivity", "firstCompetency", "allCompetencies", "aboveLimit"] },
+    "from": { "type": "string", "enum": ["entry", "record", "you", "ai"], "description": "entry: the entry's own words; record: Sachiva's records for it; you: typed by the user; ai: reworded by the optional AI help and accepted by the user (still points at its entry)." },
+    "part": { "type": "string", "enum": ["situation", "task", "action", "result"] },
+    "entry": {
+      "type": "object",
+      "required": ["id", "day", "text", "activity", "verb", "object", "quantity", "ofTotal", "unit", "outcome", "polarity", "scope", "scopeLevel", "competencies", "ksf", "negated", "sourceKind"],
+      "properties": {
+        "id": { "type": "string" },
+        "day": { "$ref": "#/$defs/date" },
+        "text": { "type": "string", "description": "As typed, pseudonymised and masked: findings read [name], [health number] and so on." },
+        "activity": { "$ref": "#/$defs/activity" },
+        "verb": { "$ref": "#/$defs/maybeText", "description": "Base form: fill for filled." },
+        "object": { "$ref": "#/$defs/maybeText" },
+        "quantity": { "$ref": "#/$defs/maybeNumber" },
+        "ofTotal": { "$ref": "#/$defs/maybeNumber", "description": "14 of 16: the 16." },
+        "unit": { "$ref": "#/$defs/maybeText" },
+        "outcome": { "$ref": "#/$defs/maybeText" },
+        "polarity": { "$ref": "#/$defs/polarity" },
+        "scope": { "$ref": "#/$defs/maybeText", "description": "The scope words as found." },
+        "scopeLevel": { "anyOf": [{ "$ref": "#/$defs/scopeLevel" }, { "type": "null" }] },
+        "competencies": { "type": "array", "items": { "$ref": "#/$defs/competency" } },
+        "ksf": { "type": "array", "items": { "$ref": "#/$defs/ksf" } },
+        "negated": { "type": "boolean", "description": "The work did not happen: not evidence." },
+        "sourceKind": { "anyOf": [{ "$ref": "#/$defs/sourceKind" }, { "type": "null" }] }
+      }
+    },
+    "count": {
+      "type": "object",
+      "required": ["period", "key", "activity", "unit", "amount", "counted", "times"],
+      "properties": {
+        "period": { "type": "string", "enum": ["month", "year"] },
+        "key": { "type": "string", "pattern": "^[0-9]{4}(-[0-9]{2})?$", "description": "2026-11 for a month, 2026 for a year. A year only counts entries inside the window." },
+        "activity": { "$ref": "#/$defs/activity" },
+        "unit": { "$ref": "#/$defs/maybeText" },
+        "amount": { "type": "number", "minimum": 0, "description": "Sum of the numbers given. Percentages are never added up." },
+        "counted": { "type": "integer", "minimum": 0, "description": "Clauses that had a number." },
+        "times": { "type": "integer", "minimum": 0, "description": "Clauses with no number, each counted once." }
+      }
+    },
+    "achievement": {
+      "type": "object",
+      "required": ["id", "kind", "title", "activity", "unit", "competency", "month", "threshold", "day", "entryId", "entryText"],
+      "properties": {
+        "id": { "type": "string", "description": "Stable: amount:<activity>:<unit>:<step>, times:<activity>:<step>, best:…, first:…, all:competencies, spc:…" },
+        "kind": { "$ref": "#/$defs/milestoneKind" },
+        "title": { "type": "string" },
+        "activity": { "anyOf": [{ "$ref": "#/$defs/activity" }, { "type": "null" }] },
+        "unit": { "$ref": "#/$defs/maybeText" },
+        "competency": { "anyOf": [{ "$ref": "#/$defs/competency" }, { "type": "null" }] },
+        "month": { "type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "threshold": { "$ref": "#/$defs/maybeNumber", "description": "The step crossed, for amount and times milestones." },
+        "day": { "$ref": "#/$defs/date" },
+        "entryId": { "type": "string" },
+        "entryText": { "type": "string" }
+      }
+    },
+    "gap": {
+      "type": "object",
+      "required": ["id", "competency", "ksf", "since", "text"],
+      "properties": {
+        "id": { "type": "string", "description": "competency:<id> or ksf:<id>." },
+        "competency": { "anyOf": [{ "$ref": "#/$defs/competency" }, { "type": "null" }] },
+        "ksf": { "anyOf": [{ "$ref": "#/$defs/ksf" }, { "type": "null" }] },
+        "since": { "anyOf": [{ "$ref": "#/$defs/date" }, { "type": "null" }] },
+        "text": { "type": "string" }
+      }
+    },
+    "sentence": {
+      "type": "object",
+      "required": ["text", "entryId", "from", "we"],
+      "properties": {
+        "text": { "type": "string" },
+        "entryId": { "$ref": "#/$defs/maybeText", "description": "Null only for the user's own words (from: you)." },
+        "from": { "$ref": "#/$defs/from" },
+        "we": { "type": "boolean", "description": "Still says we: waits for What did you do yourself?" }
+      }
+    },
+    "question": {
+      "type": "object",
+      "required": ["id", "part", "entryId", "text"],
+      "properties": {
+        "id": { "type": "string", "description": "missing:<part> or we:<entry id>." },
+        "part": { "$ref": "#/$defs/part" },
+        "entryId": { "$ref": "#/$defs/maybeText" },
+        "text": { "type": "string" }
+      }
+    },
+    "story": {
+      "type": "object",
+      "required": ["id", "title", "entryIds", "situation", "task", "action", "result", "confirmed", "competencies", "ksf", "questions"],
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "entryIds": { "type": "array", "items": { "type": "string" } },
+        "situation": { "type": "array", "items": { "$ref": "#/$defs/sentence" } },
+        "task": { "type": "array", "items": { "$ref": "#/$defs/sentence" } },
+        "action": { "type": "array", "items": { "$ref": "#/$defs/sentence" } },
+        "result": { "type": "array", "items": { "$ref": "#/$defs/sentence" } },
+        "confirmed": { "type": "boolean", "description": "Confirmed in Sachiva. Udyoga still takes every story in unconfirmed." },
+        "competencies": { "type": "array", "items": { "$ref": "#/$defs/competency" } },
+        "ksf": { "type": "array", "items": { "$ref": "#/$defs/ksf" } },
+        "questions": { "type": "array", "items": { "$ref": "#/$defs/question" } }
+      }
+    },
+    "profile": {
+      "type": "object",
+      "required": ["myBand", "aimingFor"],
+      "properties": {
+        "myBand": { "type": "string" },
+        "aimingFor": { "type": "string" }
+      }
+    }
+  }
+}

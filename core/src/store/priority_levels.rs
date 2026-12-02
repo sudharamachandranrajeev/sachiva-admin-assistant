@@ -115,6 +115,36 @@ mod tests {
     }
 
     #[test]
+    fn a_level_lost_to_another_device_shows_as_default_and_edits_still_save() {
+        let mut s = Store::memory().unwrap();
+        let mut config = s.priority_levels().unwrap();
+        let custom = uuid::Uuid::now_v7().to_string();
+        config.levels.push(PriorityLevel { id: custom.clone(), label: "Today".into() });
+        s.save_priority_levels(config, now()).unwrap();
+        let mut task = Task::new("Chase referral letters", now());
+        task.importance = crate::model::Importance::High;
+        task.priority_level = Some(custom.clone());
+        s.save(&task, now()).unwrap();
+        // Another device's newer list, without the level, replaces this one.
+        let theirs = PriorityConfig { revision: 3, ..Default::default() };
+        let row = sync::RowData { json: serde_json::to_string(&theirs).unwrap(), updated: 0, trashed: None };
+        s.apply_remote("priority_config", "levels", Some(&row)).unwrap();
+        let levels = s.priority_levels().unwrap();
+        let here = s.task(&task.id).unwrap();
+        assert_eq!(here.priority_level.as_deref(), Some(custom.as_str()), "no data change");
+        assert_eq!(levels.shown_id(&here), "high");
+        let d = dashboard::build_with_levels(&s.tasks().unwrap(), now(), &TimeZone::UTC, 85, &levels);
+        assert_eq!(d.now.unwrap().task.id, task.id);
+        // Editing something else still saves; picking a missing level does not.
+        let mut edited = here.clone();
+        edited.title = "Chase referral letters today".into();
+        s.save(&edited, now()).unwrap();
+        let mut other = Task::new("Order gloves", now());
+        other.priority_level = Some(custom);
+        assert!(s.save(&other, now()).is_err());
+    }
+
+    #[test]
     fn rejects_unknown_custom_levels_and_duplicate_names() {
         let mut s = Store::memory().unwrap();
         let mut task = Task::new("A task", now());

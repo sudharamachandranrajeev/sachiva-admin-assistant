@@ -519,6 +519,7 @@ mod tests {
         calls.kind = Kind::Target { goal: 10, unit: "calls".into(), every: Some(Span::Week) };
         let c = |at: &str, d: i64| Count {
             id: 0,
+            uid: String::new(),
             task_id: calls.id.clone(),
             at: at.parse().unwrap(),
             delta: d,

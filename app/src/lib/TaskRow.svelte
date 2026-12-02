@@ -54,7 +54,7 @@
     {#if why}<span class="m why">{why}</span>{/if}
   </button>
   {#if !done}<div class="priority"><PrioritySelect {task} /></div>{/if}
-  {#if !done && !app.focusSessions.some((s) => !s.endedAt)}<button class="btn focus-btn" onclick={() => app.act(() => api.startFocus(task.id), 'Focus started.')} aria-label="Start focus on {task.title}">Focus</button>{/if}
+  {#if !done && !app.myFocus}<button class="btn focus-btn" onclick={() => app.act(() => api.startFocus(task.id), 'Focus started.')} aria-label="Start focus on {task.title}">Focus</button>{/if}
   {#if score != null}
     <span class="s" title="Urgency score within this priority level, 0 to 99.">{score}</span>
   {/if}

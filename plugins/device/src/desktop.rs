@@ -82,6 +82,34 @@ impl<R: Runtime> Device<R> {
         Ok(KeyStorage::File)
     }
 
+    fn secret_entry(&self, name: &str) -> Result<keyring_core::Entry> {
+        if self.keyring.is_some() {
+            return Err(Error::NoKeyring);
+        }
+        keyring_core::Entry::new(SERVICE, name).map_err(|e| Error::Keyring(e.to_string()))
+    }
+
+    /// A secret kept in the OS keyring, such as Brahma sync's session and
+    /// data key. [`Error::NoKeyring`] when this device has none.
+    pub fn secret(&self, name: &str) -> Result<Option<String>> {
+        match self.secret_entry(name)?.get_password() {
+            Ok(v) => Ok(Some(v)),
+            Err(keyring_core::Error::NoEntry) => Ok(None),
+            Err(e) => Err(Error::Keyring(e.to_string())),
+        }
+    }
+
+    pub fn set_secret(&self, name: &str, value: &str) -> Result<()> {
+        self.secret_entry(name)?.set_password(value).map_err(|e| Error::Keyring(e.to_string()))
+    }
+
+    pub fn clear_secret(&self, name: &str) -> Result<()> {
+        match self.secret_entry(name)?.delete_credential() {
+            Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
+            Err(e) => Err(Error::Keyring(e.to_string())),
+        }
+    }
+
     pub fn alarm_access(&self) -> Result<AlarmAccess> {
         Ok(AlarmAccess { exact: true, battery_unrestricted: true })
     }
@@ -92,6 +120,11 @@ impl<R: Runtime> Device<R> {
 
     pub fn open_battery_settings(&self) -> Result<()> {
         Ok(())
+    }
+
+    /// Only Android opens Tailscale from Sachiva.
+    pub fn open_tailscale(&self) -> Result<bool> {
+        Ok(false)
     }
 }
 

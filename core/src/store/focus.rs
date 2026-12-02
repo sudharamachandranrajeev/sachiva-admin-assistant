@@ -10,7 +10,16 @@ pub struct FocusSession {
     pub title: String,
     pub started_at: Timestamp,
     pub ended_at: Option<Timestamp>,
+    /// The device it runs on: each device can have one running session.
+    #[serde(default)]
+    pub device: String,
+    /// Fields written by a newer Sachiva, kept so saving here does not drop them.
+    #[serde(flatten)]
+    pub extra: crate::model::Extra,
 }
+
+/// What stopping a session says when it runs on another device.
+pub const ON_ANOTHER_DEVICE: &str = "This focus session is running on another device. Stop it there.";
 
 impl Store {
     pub fn focus_sessions(&self) -> Result<Vec<FocusSession>> {
@@ -28,9 +37,11 @@ impl Store {
             if task.is_done() {
                 return Err(Error::Invalid("Choose an open job to focus on.".into()));
             }
+            let device: String = tx.query_row("SELECT device FROM sync_state", [], |r| r.get(0))?;
             let active: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM focus_sessions WHERE json_extract(json, '$.endedAt') IS NULL)",
-                [],
+                "SELECT EXISTS(SELECT 1 FROM focus_sessions
+                 WHERE json_extract(json, '$.endedAt') IS NULL AND json_extract(json, '$.device') = ?)",
+                [&device],
                 |r| r.get(0),
             )?;
             if active {
@@ -42,6 +53,8 @@ impl Store {
                 title: task.title,
                 started_at: now,
                 ended_at: None,
+                device,
+                extra: Default::default(),
             };
             records::put(tx, group, "focus", &session.id, &session, "start focus", now)?;
             Ok(session)
@@ -53,6 +66,10 @@ impl Store {
             let mut session: FocusSession = records::load(tx, "focus", id)?;
             if session.ended_at.is_some() {
                 return Err(Error::Invalid("This focus session has already stopped.".into()));
+            }
+            let device: String = tx.query_row("SELECT device FROM sync_state", [], |r| r.get(0))?;
+            if !session.device.is_empty() && session.device != device {
+                return Err(Error::Invalid(ON_ANOTHER_DEVICE.into()));
             }
             if now < session.started_at {
                 return Err(Error::Invalid(

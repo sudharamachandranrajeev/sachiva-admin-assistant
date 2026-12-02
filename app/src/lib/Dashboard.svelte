@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ClashCard from './ClashCard.svelte'
+  import RecentReminders from './RecentReminders.svelte'
   import { flip } from 'svelte/animate'
   import { fade, fly } from 'svelte/transition'
   import CircleAlert from '@lucide/svelte/icons/circle-alert'
@@ -18,10 +20,13 @@
   import { greeting, longDate } from './time'
   import Counters from './Counters.svelte'
   import Focus from './Focus.svelte'
+  import LogDone from './LogDone.svelte'
   import ClinicSummary from './ClinicSummary.svelte'
   import ScoreRing from './ScoreRing.svelte'
   import TaskRow from './TaskRow.svelte'
   import PrioritySelect from './PrioritySelect.svelte'
+  import SyncLine from './SyncLine.svelte'
+  import VersionBanner from './VersionBanner.svelte'
 
   let { now, alarms }: { now: Date; alarms: AlarmAccess | null } = $props()
 
@@ -61,6 +66,7 @@
     <h1>{greeting(now)}</h1>
     <div class="muted sub">{longDate(now)} · {open} open {open === 1 ? 'job' : 'jobs'}</div>
     <button class="priority-link" onclick={() => (app.managingPriorities = true)}><SlidersHorizontal size={14} aria-hidden="true" /> Manage priorities</button>
+    <div class="dash-sync"><SyncLine {now} /></div>
   </div>
   {#if d}
     <div class="kpis">
@@ -85,6 +91,10 @@
     {d.figures.find((f) => f.label === shown)?.explain}
   </p>
 {/if}
+
+<VersionBanner />
+<ClashCard />
+<RecentReminders />
 
 {#if alarmProblem}
   <div class="card banner">
@@ -116,7 +126,7 @@
             >
             <button class="btn" onclick={() => app.edit(n.task)}><FolderOpen size={15} aria-hidden="true" /> Open</button>
             <PrioritySelect task={n.task} />
-            {#if !app.focusSessions.some((s) => !s.endedAt)}<button class="btn" onclick={() => app.act(() => api.startFocus(n.task.id), 'Focus started.')}>Start focus</button>{/if}
+            {#if !app.myFocus}<button class="btn" onclick={() => app.act(() => api.startFocus(n.task.id), 'Focus started.')}>Start focus</button>{/if}
           </div>
         </div>
       {/key}
@@ -128,6 +138,7 @@
       </div>
     {/if}
 
+    <LogDone showOffers />
     <Focus />
     <Counters counters={app.counters} />
     <ClinicSummary />
@@ -368,7 +379,10 @@
       grid-template-columns: 1fr;
     }
   }
+  /* On a computer the rail shows the sync line; on a phone it shows here. */
+  .dash-sync { display: none; margin-top: 4px; }
   @media (max-width: 760px) {
+    .dash-sync { display: block; }
     .lanes {
       grid-template-columns: 1fr;
     }

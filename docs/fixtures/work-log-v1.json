@@ -1,0 +1,816 @@
+{
+  "v": 1,
+  "source": "sachiva",
+  "asOf": "2026-11-30",
+  "window": {
+    "from": "2024-12-01",
+    "to": "2026-11-30"
+  },
+  "entries": [
+    {
+      "id": "e0002",
+      "day": "2024-12-01",
+      "text": "Filled 4 cancellation slots",
+      "activity": "cancellation_slots",
+      "verb": "fill",
+      "object": "cancellation slots",
+      "quantity": 4,
+      "ofTotal": null,
+      "unit": "cancellation slots",
+      "outcome": null,
+      "polarity": "neutral",
+      "scope": null,
+      "scopeLevel": null,
+      "competencies": [
+        "prioritising",
+        "service",
+        "pressure"
+      ],
+      "ksf": [
+        "core4",
+        "g5"
+      ],
+      "negated": false,
+      "sourceKind": null
+    },
+    {
+      "id": "e0003",
+      "day": "2026-08-03",
+      "text": "Filled 12 of 16 cancellation slots, so no RTT breaches",
+      "activity": "cancellation_slots",
+      "verb": "fill",
+      "object": "cancellation slots",
+      "quantity": 12,
+      "ofTotal": 16,
+      "unit": "cancellation slots",
+      "outcome": "so no RTT breaches",
+      "polarity": "positive",
+      "scope": null,
+      "scopeLevel": null,
+      "competencies": [
+        "prioritising",
+        "service",
+        "pressure"
+      ],
+      "ksf": [
+        "core4",
+        "g5"
+      ],
+      "negated": false,
+      "sourceKind": null
+    },
+    {
+      "id": "e0004",
+      "day": "2026-08-10",
+      "text": "Chased 3 POs for dressings with the supplier",
+      "activity": "chasing",
+      "verb": "chase",
+      "object": "POs",
+      "quantity": 3,
+      "ofTotal": null,
+      "unit": "purchase orders",
+      "outcome": null,
+      "polarity": "neutral",
+      "scope": null,
+      "scopeLevel": null,
+      "competencies": [
+        "communication",
+        "problem_solving"
+      ],
+      "ksf": [
+        "core1",
+        "g5"
+      ],
+      "negated": false,
+      "sourceKind": null
+    },
+    {
+      "id": "e0005",
+      "day": "2026-09-03",
+      "text": "Filled 14 of 16 cancellation slots, so no RTT breaches",
+      "activity": "cancellation_slots",
+      "verb": "fill",
+      "object": "cancellation slots",
+      "quantity": 14,
+      "ofTotal": 16,
+      "unit": "cancellation slots",
+      "outcome": "so no RTT breaches",
+      "polarity": "positive",
+      "scope": null,
+      "scopeLevel": null,
+      "competencies": [
+        "prioritising",
+        "service",
+        "pressure"
+      ],
+      "ksf": [
+        "core4",
+        "g5"
+      ],
+      "negated": false,
+      "sourceKind": null
+    },
+    {
+      "id": "e0006",
+      "day": "2026-09-10",
+      "text": "Chased 3 POs for dressings with the supplier",
+      "activity": "chasing",
+      "verb": "chase",
+      "object": "POs",
+      "quantity": 3,
+      "ofTotal": null,
+      "unit": "purchase orders",
+      "outcome": null,
+      "polarity": "neutral",
+      "scope": null,
+      "scopeLevel": null,
+      "competencies": [
+        "communication",
+        "problem_solving"
+      ],
+      "ksf": [
+        "core1",
+        "g5"
+      ],
+      "negated": false,
+      "sourceKind": null
+    },
+    {
+      "id": "e0007",
+      "day": "2026-10-03",
+      "text": "Filled 16 of 16 cancellation slots, so no RTT breaches",
+      "activity": "cancellation_slots",
+      "verb": "fill",
+      "object": "cancellation slots",
+      "quantity": 16,
+      "ofTotal": 16,
+      "unit": "cancellation slots",
+      "outcome": "so no RTT breaches",
+      "polarity": "positive",
+      "scope": null,
+      "scopeLevel": null,
+      "competencies": [
+        "prioritising",
+        "service",
+        "pressure"
+      ],
+      "ksf": [
+        "core4",
+        "g5"
+      ],
+      "negated": false,
+      "sourceKind": null
+    },
+    {
+      "id": "e0008",
+      "day": "2026-10-10",
+      "text": "Chased 3 POs for dressings with the supplier",
+      "activity": "chasing",
+      "verb": "chase",
+      "object": "POs",
+      "quantity": 3,
+      "ofTotal": null,
+      "unit": "purchase orders",
+      "outcome": null,
+      "polarity": "neutral",
+      "scope": null,
+      "scopeLevel": null,
+      "competencies": [
+        "communication",
+        "problem_solving"
+      ],
+      "ksf": [
+        "core1",
+        "g5"
+      ],
+      "negated": false,
+      "sourceKind": null
+    },
+    {
+      "id": "e0009",
+      "day": "2026-10-21",
+      "text": "Trained a new starter on the booking system",
+      "activity": "supporting_colleagues",
+      "verb": "train",
+      "object": "new starter",
+      "quantity": 1,
+      "ofTotal": null,
+      "unit": "colleagues",
+      "outcome": null,
+      "polarity": "neutral",
+      "scope": null,
+      "scopeLevel": null,
+      "competencies": [
+        "teamwork",
+        "systems",
+        "supporting"
+      ],
+      "ksf": [
+        "core2",
+        "g6"
+      ],
+      "negated": false,
+      "sourceKind": null
+    },
+    {
+      "id": "e0010",
+      "day": "2026-11-02",
+      "text": "Couldn't book the follow-up clinic",
+      "activity": "booking",
+      "verb": "book",
+      "object": "clinic",
+      "quantity": null,
+      "ofTotal": null,
+      "unit": "clinics",
+      "outcome": null,
+      "polarity": "negative",
+      "scope": null,
+      "scopeLevel": null,
+      "competencies": [
+        "prioritising",
+        "service"
+      ],
+      "ksf": [
+        "core1",
+        "ik1",
+        "g5"
+      ],
+      "negated": true,
+      "sourceKind": null
+    },
+    {
+      "id": "e0011",
+      "day": "2026-11-04",
+      "text": "Rebooked [name], [health number], into Thursday's clinic",
+      "activity": "booking",
+      "verb": "rebook",
+      "object": "clinic",
+      "quantity": null,
+      "ofTotal": null,
+      "unit": "clinics",
+      "outcome": null,
+      "polarity": "neutral",
+      "scope": null,
+      "scopeLevel": null,
+      "competencies": [
+        "prioritising",
+        "service"
+      ],
+      "ksf": [
+        "core1",
+        "ik1",
+        "g5"
+      ],
+      "negated": false,
+      "sourceKind": null
+    },
+    {
+      "id": "e0012",
+      "day": "2026-11-05",
+      "text": "Booked 6 and chased 2 POs",
+      "activity": "booking",
+      "verb": "book",
+      "object": null,
+      "quantity": 6,
+      "ofTotal": null,
+      "unit": null,
+      "outcome": null,
+      "polarity": "neutral",
+      "scope": null,
+      "scopeLevel": null,
+      "competencies": [
+        "prioritising",
+        "service"
+      ],
+      "ksf": [
+        "core1",
+        "ik1",
+        "g5"
+      ],
+      "negated": false,
+      "sourceKind": null
+    },
+    {
+      "id": "e0099",
+      "day": "2026-11-06",
+      "text": "Filled 2 freed clinic slots from the waiting list",
+      "activity": "cancellation_slots",
+      "verb": "fill",
+      "object": "clinic slots",
+      "quantity": 2,
+      "ofTotal": null,
+      "unit": "slots",
+      "outcome": null,
+      "polarity": "positive",
+      "scope": null,
+      "scopeLevel": null,
+      "competencies": [
+        "prioritising",
+        "service",
+        "pressure"
+      ],
+      "ksf": [
+        "core4",
+        "g5"
+      ],
+      "negated": false,
+      "sourceKind": "clinicSlots"
+    }
+  ],
+  "counts": [
+    {
+      "period": "month",
+      "key": "2024-12",
+      "activity": "cancellation_slots",
+      "unit": "cancellation slots",
+      "amount": 4,
+      "counted": 1,
+      "times": 0
+    },
+    {
+      "period": "month",
+      "key": "2026-08",
+      "activity": "cancellation_slots",
+      "unit": "cancellation slots",
+      "amount": 12,
+      "counted": 1,
+      "times": 0
+    },
+    {
+      "period": "month",
+      "key": "2026-08",
+      "activity": "chasing",
+      "unit": "purchase orders",
+      "amount": 3,
+      "counted": 1,
+      "times": 0
+    },
+    {
+      "period": "month",
+      "key": "2026-09",
+      "activity": "cancellation_slots",
+      "unit": "cancellation slots",
+      "amount": 14,
+      "counted": 1,
+      "times": 0
+    },
+    {
+      "period": "month",
+      "key": "2026-09",
+      "activity": "chasing",
+      "unit": "purchase orders",
+      "amount": 3,
+      "counted": 1,
+      "times": 0
+    },
+    {
+      "period": "month",
+      "key": "2026-10",
+      "activity": "cancellation_slots",
+      "unit": "cancellation slots",
+      "amount": 16,
+      "counted": 1,
+      "times": 0
+    },
+    {
+      "period": "month",
+      "key": "2026-10",
+      "activity": "chasing",
+      "unit": "purchase orders",
+      "amount": 3,
+      "counted": 1,
+      "times": 0
+    },
+    {
+      "period": "month",
+      "key": "2026-10",
+      "activity": "supporting_colleagues",
+      "unit": "colleagues",
+      "amount": 1,
+      "counted": 1,
+      "times": 0
+    },
+    {
+      "period": "month",
+      "key": "2026-11",
+      "activity": "booking",
+      "unit": null,
+      "amount": 6,
+      "counted": 1,
+      "times": 0
+    },
+    {
+      "period": "month",
+      "key": "2026-11",
+      "activity": "booking",
+      "unit": "clinics",
+      "amount": 0,
+      "counted": 0,
+      "times": 1
+    },
+    {
+      "period": "month",
+      "key": "2026-11",
+      "activity": "cancellation_slots",
+      "unit": "slots",
+      "amount": 2,
+      "counted": 1,
+      "times": 0
+    },
+    {
+      "period": "month",
+      "key": "2026-11",
+      "activity": "chasing",
+      "unit": "purchase orders",
+      "amount": 2,
+      "counted": 1,
+      "times": 0
+    },
+    {
+      "period": "year",
+      "key": "2024",
+      "activity": "cancellation_slots",
+      "unit": "cancellation slots",
+      "amount": 4,
+      "counted": 1,
+      "times": 0
+    },
+    {
+      "period": "year",
+      "key": "2026",
+      "activity": "booking",
+      "unit": null,
+      "amount": 6,
+      "counted": 1,
+      "times": 0
+    },
+    {
+      "period": "year",
+      "key": "2026",
+      "activity": "booking",
+      "unit": "clinics",
+      "amount": 0,
+      "counted": 0,
+      "times": 1
+    },
+    {
+      "period": "year",
+      "key": "2026",
+      "activity": "cancellation_slots",
+      "unit": "cancellation slots",
+      "amount": 42,
+      "counted": 3,
+      "times": 0
+    },
+    {
+      "period": "year",
+      "key": "2026",
+      "activity": "cancellation_slots",
+      "unit": "slots",
+      "amount": 2,
+      "counted": 1,
+      "times": 0
+    },
+    {
+      "period": "year",
+      "key": "2026",
+      "activity": "chasing",
+      "unit": "purchase orders",
+      "amount": 11,
+      "counted": 4,
+      "times": 0
+    },
+    {
+      "period": "year",
+      "key": "2026",
+      "activity": "supporting_colleagues",
+      "unit": "colleagues",
+      "amount": 1,
+      "counted": 1,
+      "times": 0
+    }
+  ],
+  "achievements": [
+    {
+      "id": "amount:cancellation_slots:cancellation slots:10",
+      "kind": "amount",
+      "title": "10 cancellation slots filled",
+      "activity": "cancellation_slots",
+      "unit": "cancellation slots",
+      "competency": null,
+      "month": null,
+      "threshold": 10,
+      "day": "2024-12-01",
+      "entryId": "e0002",
+      "entryText": "Filled 4 cancellation slots"
+    },
+    {
+      "id": "amount:cancellation_slots:cancellation slots:50",
+      "kind": "amount",
+      "title": "50 cancellation slots filled",
+      "activity": "cancellation_slots",
+      "unit": "cancellation slots",
+      "competency": null,
+      "month": null,
+      "threshold": 50,
+      "day": "2026-10-03",
+      "entryId": "e0007",
+      "entryText": "Filled 16 of 16 cancellation slots, so no RTT breaches"
+    },
+    {
+      "id": "amount:chasing:purchase orders:10",
+      "kind": "amount",
+      "title": "10 purchase orders chased",
+      "activity": "chasing",
+      "unit": "purchase orders",
+      "competency": null,
+      "month": null,
+      "threshold": 10,
+      "day": "2026-11-05",
+      "entryId": "e0012",
+      "entryText": "Booked 6 and chased 2 POs"
+    },
+    {
+      "id": "best:cancellation_slots:cancellation slots:2026-08",
+      "kind": "bestMonth",
+      "title": "Your best month for cancellation slots: August 2026",
+      "activity": "cancellation_slots",
+      "unit": "cancellation slots",
+      "competency": null,
+      "month": "2026-08",
+      "threshold": null,
+      "day": "2026-08-03",
+      "entryId": "e0003",
+      "entryText": "Filled 12 of 16 cancellation slots, so no RTT breaches"
+    },
+    {
+      "id": "best:cancellation_slots:cancellation slots:2026-09",
+      "kind": "bestMonth",
+      "title": "Your best month for cancellation slots: September 2026",
+      "activity": "cancellation_slots",
+      "unit": "cancellation slots",
+      "competency": null,
+      "month": "2026-09",
+      "threshold": null,
+      "day": "2026-09-03",
+      "entryId": "e0005",
+      "entryText": "Filled 14 of 16 cancellation slots, so no RTT breaches"
+    },
+    {
+      "id": "best:cancellation_slots:cancellation slots:2026-10",
+      "kind": "bestMonth",
+      "title": "Your best month for cancellation slots: October 2026",
+      "activity": "cancellation_slots",
+      "unit": "cancellation slots",
+      "competency": null,
+      "month": "2026-10",
+      "threshold": null,
+      "day": "2026-10-03",
+      "entryId": "e0007",
+      "entryText": "Filled 16 of 16 cancellation slots, so no RTT breaches"
+    },
+    {
+      "id": "first:activity:booking",
+      "kind": "firstActivity",
+      "title": "First time logged: Booking",
+      "activity": "booking",
+      "unit": null,
+      "competency": null,
+      "month": null,
+      "threshold": null,
+      "day": "2026-11-04",
+      "entryId": "e0011",
+      "entryText": "Rebooked [name], [health number], into Thursday's clinic"
+    },
+    {
+      "id": "first:activity:chasing",
+      "kind": "firstActivity",
+      "title": "First time logged: Chasing",
+      "activity": "chasing",
+      "unit": null,
+      "competency": null,
+      "month": null,
+      "threshold": null,
+      "day": "2026-08-10",
+      "entryId": "e0004",
+      "entryText": "Chased 3 POs for dressings with the supplier"
+    },
+    {
+      "id": "first:activity:supporting_colleagues",
+      "kind": "firstActivity",
+      "title": "First time logged: Supporting colleagues",
+      "activity": "supporting_colleagues",
+      "unit": null,
+      "competency": null,
+      "month": null,
+      "threshold": null,
+      "day": "2026-10-21",
+      "entryId": "e0009",
+      "entryText": "Trained a new starter on the booking system"
+    },
+    {
+      "id": "first:competency:communication",
+      "kind": "firstCompetency",
+      "title": "First evidence of Communication",
+      "activity": null,
+      "unit": null,
+      "competency": "communication",
+      "month": null,
+      "threshold": null,
+      "day": "2026-08-10",
+      "entryId": "e0004",
+      "entryText": "Chased 3 POs for dressings with the supplier"
+    },
+    {
+      "id": "first:competency:problem_solving",
+      "kind": "firstCompetency",
+      "title": "First evidence of Problem solving",
+      "activity": null,
+      "unit": null,
+      "competency": "problem_solving",
+      "month": null,
+      "threshold": null,
+      "day": "2026-08-10",
+      "entryId": "e0004",
+      "entryText": "Chased 3 POs for dressings with the supplier"
+    },
+    {
+      "id": "first:competency:supporting",
+      "kind": "firstCompetency",
+      "title": "First evidence of Supporting others",
+      "activity": null,
+      "unit": null,
+      "competency": "supporting",
+      "month": null,
+      "threshold": null,
+      "day": "2026-10-21",
+      "entryId": "e0009",
+      "entryText": "Trained a new starter on the booking system"
+    },
+    {
+      "id": "first:competency:systems",
+      "kind": "firstCompetency",
+      "title": "First evidence of Systems",
+      "activity": null,
+      "unit": null,
+      "competency": "systems",
+      "month": null,
+      "threshold": null,
+      "day": "2026-10-21",
+      "entryId": "e0009",
+      "entryText": "Trained a new starter on the booking system"
+    },
+    {
+      "id": "first:competency:teamwork",
+      "kind": "firstCompetency",
+      "title": "First evidence of Teamwork",
+      "activity": null,
+      "unit": null,
+      "competency": "teamwork",
+      "month": null,
+      "threshold": null,
+      "day": "2026-10-21",
+      "entryId": "e0009",
+      "entryText": "Trained a new starter on the booking system"
+    },
+    {
+      "id": "spc:cancellation_slots:cancellation slots:2026-08",
+      "kind": "aboveLimit",
+      "title": "August 2026 was above your usual range for cancellation slots",
+      "activity": "cancellation_slots",
+      "unit": "cancellation slots",
+      "competency": null,
+      "month": "2026-08",
+      "threshold": null,
+      "day": "2026-08-03",
+      "entryId": "e0003",
+      "entryText": "Filled 12 of 16 cancellation slots, so no RTT breaches"
+    },
+    {
+      "id": "spc:cancellation_slots:cancellation slots:2026-09",
+      "kind": "aboveLimit",
+      "title": "September 2026 was above your usual range for cancellation slots",
+      "activity": "cancellation_slots",
+      "unit": "cancellation slots",
+      "competency": null,
+      "month": "2026-09",
+      "threshold": null,
+      "day": "2026-09-03",
+      "entryId": "e0005",
+      "entryText": "Filled 14 of 16 cancellation slots, so no RTT breaches"
+    },
+    {
+      "id": "spc:cancellation_slots:cancellation slots:2026-10",
+      "kind": "aboveLimit",
+      "title": "October 2026 was above your usual range for cancellation slots",
+      "activity": "cancellation_slots",
+      "unit": "cancellation slots",
+      "competency": null,
+      "month": "2026-10",
+      "threshold": null,
+      "day": "2026-10-03",
+      "entryId": "e0007",
+      "entryText": "Filled 16 of 16 cancellation slots, so no RTT breaches"
+    }
+  ],
+  "gap": {
+    "id": "competency:accuracy",
+    "competency": "accuracy",
+    "ksf": null,
+    "since": null,
+    "text": "Nothing in your log shows getting the details right yet. Done any lately?"
+  },
+  "stories": [
+    {
+      "id": "story-a",
+      "title": "Filled 12 of 16 cancellation slots, so no RTT breaches",
+      "entryIds": [
+        "e0003",
+        "e0005"
+      ],
+      "situation": [
+        {
+          "text": "There were 16 cancellation slots.",
+          "entryId": "e0003",
+          "from": "entry",
+          "we": false
+        },
+        {
+          "text": "The risk was RTT breaches.",
+          "entryId": "e0003",
+          "from": "entry",
+          "we": false
+        }
+      ],
+      "task": [],
+      "action": [
+        {
+          "text": "I filled 12 of 16 cancellation slots.",
+          "entryId": "e0003",
+          "from": "entry",
+          "we": false
+        },
+        {
+          "text": "I filled 14 of 16 cancellation slots.",
+          "entryId": "e0005",
+          "from": "entry",
+          "we": false
+        },
+        {
+          "text": "I offered each freed slot to the longest waiter first.",
+          "entryId": "e0003",
+          "from": "ai",
+          "we": false
+        }
+      ],
+      "result": [
+        {
+          "text": "No RTT breaches.",
+          "entryId": "e0003",
+          "from": "entry",
+          "we": false
+        },
+        {
+          "text": "75% of the cancellation slots were filled (12 of 16).",
+          "entryId": "e0003",
+          "from": "entry",
+          "we": false
+        },
+        {
+          "text": "No RTT breaches.",
+          "entryId": "e0005",
+          "from": "entry",
+          "we": false
+        },
+        {
+          "text": "88% of the cancellation slots were filled (14 of 16).",
+          "entryId": "e0005",
+          "from": "entry",
+          "we": false
+        }
+      ],
+      "confirmed": true,
+      "competencies": [
+        "prioritising",
+        "service",
+        "pressure"
+      ],
+      "ksf": [
+        "core4",
+        "g5"
+      ],
+      "questions": [
+        {
+          "id": "missing:task",
+          "part": "task",
+          "entryId": null,
+          "text": "What were you asked to do, or what needed to happen?"
+        }
+      ]
+    }
+  ],
+  "profile": {
+    "myBand": "Band 3",
+    "aimingFor": "Band 4"
+  }
+}

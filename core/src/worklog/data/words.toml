@@ -1,0 +1,169 @@
+# Small word lists the work-log reader uses. All lower case. Phrases match
+# whole words only.
+
+# Where the outcome starts, after the main verb: "..., so no breaches".
+outcome_cues = [
+  "so that", "so now", "so", "which meant", "which means", "meaning", "resulting in", "result:", "result was",
+  "leading to", "which led to", "to avoid", "avoiding", "to prevent", "preventing", "saving", "cutting",
+  "reducing", "freeing up", "freeing", "and saved", "and cut", "and reduced", "and avoided", "and cleared",
+  "with no", "with zero", "without", "in time for", "ahead of", "before the deadline", "on time",
+  "within target", "and now", "which saved", "which cut", "which reduced", "which freed", "which cleared",
+  "which helped", "which stopped", "->", "=>",
+]
+
+# Outcome polarity. A negative word just after a word in `flip` counts as
+# positive: "no breaches", "avoided a delay", "cleared the backlog".
+positive = [
+  "saved", "saving", "save", "cut", "cutting", "reduced", "reducing", "reduction", "cleared", "clearing",
+  "freed", "freeing", "improved", "improving", "improvement", "faster", "quicker", "sooner", "earlier",
+  "fewer", "on time", "first time", "ahead of", "early", "met", "hit", "within target", "under budget",
+  "thanked", "thanks", "praised", "compliment", "compliments", "happy", "pleased", "resolved", "avoided",
+  "prevented", "success", "successful", "successfully", "up to date", "up-to-date", "back on track", "on track",
+  "no backlog", "all filled", "fully booked",
+]
+negative = [
+  "breach", "breaches", "breached", "missed", "late", "lost", "failed", "fail", "couldn't", "could not",
+  "unable", "delayed", "delay", "delays", "behind", "over budget", "complaint", "complaints", "dna", "dnas",
+  "wasted", "overran", "error", "errors", "still waiting", "declined", "backlog",
+  "problem", "problems", "issue", "issues", "overdue", "wrong", "mistake", "mistakes", "unfilled", "empty",
+]
+flip = [
+  "no", "zero", "without", "avoided", "avoid", "avoiding", "prevented", "prevent", "preventing", "none",
+  "fewer", "reduced", "reducing", "cut", "cutting", "cleared", "clearing", "less", "not", "removed", "fixed",
+  "resolved", "solved", "nil", "0", "clear", "reduce", "fix", "tackled", "tackle",
+]
+
+# Before a verb, these mean it did not happen: "couldn't book".
+negators = [
+  "couldn't", "could not", "can't", "cannot", "can not", "didn't", "did not", "wasn't able to",
+  "was not able to", "weren't able to", "were not able to", "unable to", "failed to", "not", "never",
+  "no longer", "haven't", "have not", "hasn't", "has not", "still not", "not yet",
+]
+
+# A number followed by one of these counts the container: "20 boxes of gloves".
+measures = [
+  "box", "boxes", "pack", "packs", "case", "cases", "carton", "cartons", "ream", "reams", "pallet", "pallets",
+  "item", "items", "unit", "units", "batch", "batches", "bag", "bags", "crate", "crates", "roll", "rolls",
+  "bottle", "bottles", "tub", "tubs", "sack", "sacks", "page", "pages",
+]
+
+# A number followed by one of these is time spent, not a count.
+durations = [
+  "second", "seconds", "sec", "secs", "minute", "minutes", "min", "mins", "hour", "hours", "hr", "hrs",
+  "day", "days", "week", "weeks", "month", "months", "year", "years", "am", "pm", "o'clock",
+]
+
+# Never used as a unit when no known object follows a number.
+not_units = [
+  "the", "a", "an", "of", "my", "our", "their", "his", "her", "its", "this", "that", "these", "those", "new",
+  "extra", "more", "some", "all", "both", "each", "every", "other", "another", "to", "for", "on", "in", "at",
+  "by", "with", "from", "and", "or", "but", "about", "over", "under", "around", "approx", "approximately",
+  "roughly", "nearly", "almost", "just", "than", "less", "further", "additional", "x", "so", "then", "times",
+  "out", "today", "yesterday", "per", "percent", "cent", "i", "we", "it", "them", "they", "was", "were",
+  "is", "are", "be", "been", "before", "after", "within", "without",
+]
+
+# Words that may come just before a verb used as a verb. A verb-like word
+# after anything else that is also an object ("weekly report") is read as
+# the object.
+before_verb = [
+  "i", "we", "i've", "we've", "i'd", "we'd", "have", "has", "had", "then", "also", "and", "just", "finally",
+  "successfully", "today", "yesterday", "quickly", "personally", "myself", "eventually", "already", "fully",
+  "partly", "partially", "again", "to", "helped", "managed", "able", "not", "never", "couldn't", "didn't",
+  "can't", "cannot", "jointly", "together", "this", "morning", "afternoon", "first",
+]
+
+# Words that add a competency wherever they appear.
+[[competency_cue]]
+competency = "pressure"
+words = [
+  "short notice", "short-notice", "same day", "same-day", "urgent", "urgently", "last minute", "last-minute",
+  "backlog", "despite", "under pressure", "short-staffed", "short staffed", "single-handed",
+  "single-handedly", "single handedly", "on my own", "tight deadline", "busiest", "while covering",
+  "staff shortage", "sickness cover",
+]
+
+[[competency_cue]]
+competency = "accuracy"
+words = [
+  "accurately", "accuracy", "error", "errors", "mistake", "mistakes", "discrepancy", "discrepancies",
+  "duplicate", "duplicates", "double-checked", "double checked", "cross-checked", "cross checked", "corrected",
+]
+
+[[competency_cue]]
+competency = "confidentiality"
+words = [
+  "confidential", "confidentially", "securely", "information governance", "gdpr", "caldicott", "redacted",
+  "need-to-know", "data protection",
+]
+
+[[competency_cue]]
+competency = "teamwork"
+words = ["with the team", "as a team", "together", "jointly", "with colleagues", "alongside", "team effort"]
+
+[[competency_cue]]
+competency = "improvement"
+words = [
+  "new process", "first time", "quicker", "faster", "more efficient", "efficiency", "saved time", "streamlined",
+  "simpler",
+]
+
+[[competency_cue]]
+competency = "values"
+words = [
+  "kindly", "kindness", "compassion", "compassionately", "dignity", "respect", "respectfully", "vulnerable",
+  "interpreter", "reasonable adjustment", "reasonable adjustments", "carer", "carers", "accessible",
+  "inclusive", "patiently", "empathy",
+]
+
+[[competency_cue]]
+competency = "systems"
+words = ["pas", "epr", "excel", "spreadsheet", "database", "e-rs", "outlook", "mail merge", "macro", "electronic"]
+
+[[competency_cue]]
+competency = "problem_solving"
+words = [
+  "workaround", "work-around", "solved", "figured out", "worked out", "root cause", "troubleshot",
+  "troubleshooting",
+]
+
+[[competency_cue]]
+competency = "communication"
+words = ["explained", "briefed", "liaised", "liaising", "negotiated", "updated the team"]
+
+[[competency_cue]]
+competency = "prioritising"
+words = ["prioritised", "prioritized", "priority", "triaged", "most urgent", "in order of"]
+
+[[competency_cue]]
+competency = "service"
+words = ["patient experience", "waiting time", "waiting times", "seen sooner", "earlier appointment"]
+
+[[competency_cue]]
+competency = "supporting"
+words = ["covered for", "helped a colleague", "helped colleagues", "buddied", "mentored"]
+
+# How far the work reached. Checked in this order; the first match wins.
+[[scope]]
+level = "organisation"
+pattern = '(?i)\b(?:trust|organisation|organization|board|hospital|health board)[- ]wide\b|\bacross (?:the )?(?:whole )?(?:trust|organisation|organization|health board|hospital)\b|\bfor the (?:whole )?(?:trust|hospital)\b'
+
+[[scope]]
+level = "multi_site"
+pattern = '(?i)\b(?:all|both|across)(?: (?:the|two|three|four|five|six|seven|eight|nine|ten|\d+))? sites\b|\bmulti-site\b|\b(?:two|three|four|five|six|\d+) sites\b'
+
+[[scope]]
+level = "service"
+pattern = '(?i)\b(?:whole|entire) (?:department|dept|directorate|service|division|specialty|speciality)\b|\bdepartment-wide\b|\b(?:for|across) the (?:department|directorate|service|division)\b'
+
+[[scope]]
+level = "site"
+pattern = '(?i)\bsite-wide\b|\b(?:whole|entire) (?:site|building)\b'
+
+[[scope]]
+level = "clinic"
+pattern = '(?i)\b(?:whole|entire|full) (?:clinic|clinic list|list|session|theatre list)\b'
+
+[[scope]]
+level = "team"
+pattern = '(?i)\b(?:whole|entire) (?:team|office)\b|\bteam of (?:\d+|two|three|four|five|six|seven|eight|nine|ten|twelve)\b|\bfor (?:the|my|our) team\b|\b(?:all|\d+|two|three|four|five|six) (?:colleagues|consultants|secretaries)\b'

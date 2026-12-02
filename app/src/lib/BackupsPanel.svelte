@@ -19,6 +19,7 @@
     manual: 'Made by you',
     preUpdate: 'Before an update',
     beforeRestore: 'Before a restore',
+    beforeSync: "Before using the account's data",
   }
   const shown = $derived(all ? (backups?.files ?? []) : (backups?.files ?? []).slice(0, 5))
   const size = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`)
@@ -141,7 +142,7 @@
       {@const s = chosen.summary}
       <p class="hint">
         It holds {s.openJobs} open {s.openJobs === 1 ? 'job' : 'jobs'}, {s.doneJobs} done and {s.trashed} in the trash.
-        Clinic records: {s.clinicEntries ?? 0} references and {s.clinicSlots ?? 0} cancelled slots; {s.templates ?? 0} templates; {s.focusSessions ?? 0} focus sessions.
+        Clinic records: {s.clinicEntries ?? 0} references and {s.clinicSlots ?? 0} cancelled slots; {s.templates ?? 0} templates; {s.focusSessions ?? 0} focus sessions; {s.workLogEntries ?? 0} work-log entries; {s.workLogStories ?? 0} STAR stories.
         Last change: {when(s.lastChange)}.
       </p>
       <p class="hint">

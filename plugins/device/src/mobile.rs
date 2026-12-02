@@ -45,6 +45,20 @@ impl<R: Runtime> Device<R> {
         Ok(KeyStorage::AndroidKeystore)
     }
 
+    /// Android has no keyring here: the app keeps sync secrets encrypted
+    /// with the database key, which the Android Keystore protects.
+    pub fn secret(&self, _name: &str) -> Result<Option<String>> {
+        Err(Error::NoKeyring)
+    }
+
+    pub fn set_secret(&self, _name: &str, _value: &str) -> Result<()> {
+        Err(Error::NoKeyring)
+    }
+
+    pub fn clear_secret(&self, _name: &str) -> Result<()> {
+        Err(Error::NoKeyring)
+    }
+
     pub fn alarm_access(&self) -> Result<AlarmAccess> {
         Ok(self.0.run_mobile_plugin("alarmAccess", ())?)
     }
@@ -58,6 +72,15 @@ impl<R: Runtime> Device<R> {
     pub fn open_battery_settings(&self) -> Result<()> {
         self.0.run_mobile_plugin::<serde_json::Value>("openBatterySettings", ())?;
         Ok(())
+    }
+
+    /// Opens the Tailscale app. False when it is not installed.
+    pub fn open_tailscale(&self) -> Result<bool> {
+        #[derive(Deserialize)]
+        struct Reply {
+            opened: bool,
+        }
+        Ok(self.0.run_mobile_plugin::<Reply>("openTailscale", ())?.opened)
     }
 
     /// GET a page from Sachiva's GitHub releases (Kotlin refuses any other address).

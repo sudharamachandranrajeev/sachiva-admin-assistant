@@ -1,7 +1,30 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import { api, message, type ClinicData, type ClinicEntry, type ClinicSlot, type ClinicCandidate, type ContactOutcome, type Finding } from './api'
+  import ClashCard from './ClashCard.svelte'
   import { app } from './state.svelte'
+  import { ago } from './sync'
   import { fromInput, isoDay, toInput, when } from './time'
+
+  // Signed in to sync: pull first, so a slot another device just filled
+  // shows before anyone is called, and say how fresh the list is.
+  let signedIn = $state(false)
+  let lastSync = $state<string | null>(null)
+  let syncError = $state<string | null>(null)
+  let clock = $state(Date.now())
+  onMount(() => {
+    api.syncPull().then((p) => {
+      signedIn = p.signedIn; lastSync = p.lastSync; syncError = p.lastError
+      if (p.signedIn) app.refresh()
+    }, () => {})
+    const h = setInterval(() => (clock = Date.now()), 30_000)
+    return () => clearInterval(h)
+  })
+  $effect(() => {
+    void app.version
+    if (!signedIn) return
+    api.syncStatus().then((s) => { lastSync = s.lastSync; syncError = s.lastError }, () => {})
+  })
 
   let data = $state<ClinicData | null>(null)
   let listId = $state('')
@@ -93,6 +116,8 @@
 
 <h1>Cancelled slots</h1>
 <p class="muted intro">Offer freed appointments to references that fit. Confirm bookings in your booking system first; Sachiva is the follow-up desk.</p>
+{#if signedIn}<p class="muted synced" role="status">Last synced {ago(lastSync, new Date(clock))}{#if syncError}{' · '}<span class="sync-error">{syncError}</span>{/if}</p>{/if}
+<ClashCard />
 {#if !data}<p role="status">Loading clinic records…</p>{/if}
 {#if error}<p class="error card" role="alert">{error} Reopen the record if it changed elsewhere.</p>{/if}
 {#if data && !data.lists.length}
@@ -172,7 +197,7 @@
 {/if}
 
 <style>
-  .intro { margin: 8px 0 18px; } h2 { font-size: 18px; } h3 { font-size: 15px; margin-top: 8px; }
+  .intro { margin: 8px 0 18px; } .synced { font-size: 12px; margin: -10px 0 14px; } .sync-error { color: var(--urgent); } h2 { font-size: 18px; } h3 { font-size: 15px; margin-top: 8px; }
   .toolbar, .actions, .days, .entry { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
   .toolbar { align-items: end; margin-bottom: 16px; } .toolbar label { flex: 1; min-width: 220px; }
   .actions { margin-top: 10px; } .panel { padding: 18px; margin-bottom: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }

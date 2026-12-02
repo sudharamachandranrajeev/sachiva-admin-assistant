@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { api, message, type Finding } from './api'
+  import { api, message, type Finding, type LogChoice } from './api'
   import { app } from './state.svelte'
   import { draftFromNote, draftFromQuick } from './noteCapture'
   import { fromInput, toInput } from './time'
   import type { PrioritySuggestion } from './api'
   import { priorityLabel, setTaskPriority } from './importance'
+  import { doneText } from './workLog'
 
   // Quick capture: type a title, press Enter. Details can follow later.
   let title = $state('')
@@ -21,6 +22,9 @@
   let assumedTime = $state(false)
   let busy = $state(false)
   let suggestion = $state<PrioritySuggestion | null>(null)
+  // "done: …" goes to the work log instead of making a job.
+  const done = $derived(doneText(title))
+  let doneHeld = $state(false)
 
   onMount(() => dialog.showModal())
 
@@ -94,9 +98,33 @@
     finally { busy = false }
   }
 
+  async function logDone(choice: LogChoice = 'check') {
+    const words = done ?? ''
+    if (!words || busy) {
+      if (!words) app.say('Write what you finished after “done:”.')
+      return
+    }
+    busy = true
+    try {
+      const result = await api.logDone(words, choice)
+      if (!result.entry) {
+        findings = result.findings
+        doneHeld = true
+        return
+      }
+      app.capturing = false
+      app.say('Logged in your work log.', { undo: true })
+    } catch (e) {
+      app.say(message(e), { error: true })
+    } finally {
+      busy = false
+    }
+  }
+
   async function add(details: boolean) {
     const text = title.trim()
     if (!text) return
+    if (done !== null) return logDone()
     try {
       const saved = await api.saveTask(await api.newTask(text))
       app.capturing = false
@@ -147,6 +175,7 @@
     autofocus
     maxlength="300"
     placeholder="What needs doing? Press Enter to add."
+    oninput={() => (doneHeld = false)}
     onkeydown={(e) => {
       if (e.key === 'Enter') {
         e.preventDefault()
@@ -157,14 +186,28 @@
   {#if findings.length}
     <div class="check" role="status">
       {#each findings as f, i (i)}<div>“{f.text}”. {f.message}</div>{/each}
+      {#if doneHeld && done !== null}
+        <p class="held">Not logged yet. Mask it to save it with placeholders such as [name], or keep it as typed.</p>
+        <div class="row">
+          <button class="btn p" disabled={busy} onclick={() => logDone('mask')}>Mask and log</button>
+          <button class="btn" disabled={busy} onclick={() => logDone('keep')}>Log as typed</button>
+        </div>
+      {/if}
     </div>
   {/if}
+  {#if done !== null}
+    <div class="row">
+      <span class="muted">Enter logs it in your work log, not as a job.</span>
+      <button class="btn p" onclick={() => logDone()} disabled={!done || busy}>Log done</button>
+    </div>
+  {:else}
   <div class="row">
-    <span class="muted">Enter adds it. Shift + Enter adds it and opens the details.</span>
+    <span class="muted">Enter adds it. Shift + Enter adds it and opens the details. Start with “done:” to log finished work.</span>
     <button class="btn" onclick={() => preview(true)} disabled={!title.trim()}>Interpret &amp; review</button>
     <button class="btn" onclick={() => add(true)} disabled={!title.trim()}>Add with details</button>
     <button class="btn p" onclick={() => add(false)} disabled={!title.trim()}>Add</button>
   </div>
+  {/if}
   {/if}
 </dialog>
 
@@ -214,6 +257,7 @@
     margin-top: 10px;
     flex-wrap: wrap;
   }
+  .held { margin: 8px 0 0; }
   .row .muted {
     flex: 1;
     font-size: 12px;

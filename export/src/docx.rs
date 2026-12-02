@@ -40,16 +40,26 @@ impl Doc {
     /// `fills[i]` shades cell `i` of a row: (background, text colour).
     fn table(&mut self, columns: &[String], rows: &[Vec<String>], fills: &[Vec<Option<(&str, &str)>>]) {
         let n = columns.len().max(1) as u32;
-        let col = TEXT_W / n;
+        self.table_with(columns, rows, fills, &vec![TEXT_W / n; n as usize]);
+    }
+
+    /// A table with the given column widths, in twentieths of a point.
+    fn table_with(
+        &mut self,
+        columns: &[String],
+        rows: &[Vec<String>],
+        fills: &[Vec<Option<(&str, &str)>>],
+        widths: &[u32],
+    ) {
         let _ = write!(
             self.body,
             r#"<w:tbl><w:tblPr><w:tblStyle w:val="Grid"/><w:tblW w:w="{TEXT_W}" w:type="dxa"/><w:tblLook w:val="0420" w:firstRow="1" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" w:noHBand="1" w:noVBand="1"/></w:tblPr><w:tblGrid>"#
         );
-        for _ in 0..n {
-            let _ = write!(self.body, r#"<w:gridCol w:w="{col}"/>"#);
+        for w in widths {
+            let _ = write!(self.body, r#"<w:gridCol w:w="{w}"/>"#);
         }
         self.body.push_str("</w:tblGrid>");
-        let cell = |b: &mut String, text: &str, bold: bool, fill: Option<(&str, &str)>| {
+        let cell = |b: &mut String, col: u32, text: &str, bold: bool, fill: Option<(&str, &str)>| {
             let shade = match fill {
                 Some((bg, _)) => format!(r#"<w:shd w:val="clear" w:color="auto" w:fill="{}"/>"#, rgb(bg)),
                 None if bold => r#"<w:shd w:val="clear" w:color="auto" w:fill="D9D9D9"/>"#.into(),
@@ -69,20 +79,29 @@ impl Doc {
             );
         };
         self.body.push_str(r#"<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>"#);
-        for c in columns {
-            cell(&mut self.body, c, true, None);
+        for (j, c) in columns.iter().enumerate() {
+            cell(&mut self.body, widths.get(j).copied().unwrap_or(0), c, true, None);
         }
         self.body.push_str("</w:tr>");
         for (i, r) in rows.iter().enumerate() {
             self.body.push_str(r#"<w:tr><w:trPr><w:cantSplit/></w:trPr>"#);
             for (j, c) in r.iter().enumerate() {
                 let f = fills.get(i).and_then(|f| f.get(j).copied().flatten());
-                cell(&mut self.body, c, false, f);
+                cell(&mut self.body, widths.get(j).copied().unwrap_or(0), c, false, f);
             }
             self.body.push_str("</w:tr>");
         }
         self.body.push_str("</w:tbl>");
         self.para("", "");
+    }
+
+    /// A bullet point: a hanging indent with a tab after the bullet.
+    fn bullet(&mut self, text: &str) {
+        let _ = write!(
+            self.body,
+            r#"<w:p><w:pPr><w:pStyle w:val="ListBullet"/></w:pPr><w:r><w:t>•</w:t></w:r><w:r><w:tab/><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
+            esc(text)
+        );
     }
 
     fn picture(&mut self, png: Vec<u8>, alt: &str) {
@@ -141,12 +160,44 @@ pub fn build(r: &Report) -> Result<Vec<u8>, Error> {
         d.table(&s.table.columns, &rows, &[]);
     }
     d.para("Footnote", &r.footnote);
+    package(d, &r.title)
+}
 
+/// Column widths for a plain table, by how much text each column holds.
+fn fit(columns: &[String], rows: &[Vec<String>]) -> Vec<u32> {
+    let natural: Vec<u32> = (0..columns.len())
+        .map(|c| {
+            let longest = rows.iter().filter_map(|r| r.get(c)).map(|t| t.chars().count()).max().unwrap_or(0);
+            longest.max(columns[c].chars().count()).clamp(8, 80) as u32
+        })
+        .collect();
+    let sum: u32 = natural.iter().sum::<u32>().max(1);
+    natural.iter().map(|w| TEXT_W * w / sum).collect()
+}
+
+/// A plain document (no charts) as docx: the appraisal pack.
+pub fn text(t: &crate::text::Doc) -> Result<Vec<u8>, Error> {
+    use crate::text::Block;
+    let mut d = Doc { body: String::new(), images: Vec::new() };
+    d.para("Title", &t.title);
+    for b in &t.blocks {
+        match b {
+            Block::Heading(level, s) => d.para(&format!("Heading{}", (*level).clamp(1, 3)), s),
+            Block::Para(s) => d.para("", s),
+            Block::Bullet(s) => d.bullet(s),
+            Block::Note(s) => d.para("Footnote", s),
+            Block::Table { columns, rows } => d.table_with(columns, rows, &[], &fit(columns, rows)),
+        }
+    }
+    package(d, &t.title)
+}
+
+fn package(d: Doc, title: &str) -> Result<Vec<u8>, Error> {
     let mut p = Package::new();
     let e = Error::Docx;
     p.add("[Content_Types].xml", CONTENT_TYPES.as_bytes()).map_err(e)?;
     p.add("_rels/.rels", ROOT_RELS.as_bytes()).map_err(e)?;
-    p.add("docProps/core.xml", core_props(&r.title).as_bytes()).map_err(e)?;
+    p.add("docProps/core.xml", core_props(title).as_bytes()).map_err(e)?;
     p.add("word/styles.xml", styles().as_bytes()).map_err(e)?;
     let mut rels = String::from(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>"#,
@@ -186,9 +237,10 @@ fn styles() -> String {
         )
     };
     format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{f}" w:hAnsi="{f}" w:cs="{f}" w:eastAsia="{f}"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-GB"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style><w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:after="240"/></w:pPr><w:rPr><w:b/><w:sz w:val="48"/></w:rPr></w:style>{}{}<w:style w:type="paragraph" w:styleId="Footnote"><w:name w:val="Footnote Text"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:before="240"/></w:pPr><w:rPr><w:i/><w:sz w:val="18"/></w:rPr></w:style><w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:tblPr><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style><w:style w:type="table" w:styleId="Grid"><w:name w:val="Table Grid"/><w:basedOn w:val="TableNormal"/><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="808080"/><w:left w:val="single" w:sz="4" w:space="0" w:color="808080"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="808080"/><w:right w:val="single" w:sz="4" w:space="0" w:color="808080"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="808080"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="808080"/></w:tblBorders></w:tblPr></w:style></w:styles>"#,
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{f}" w:hAnsi="{f}" w:cs="{f}" w:eastAsia="{f}"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-GB"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style><w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:after="240"/></w:pPr><w:rPr><w:b/><w:sz w:val="48"/></w:rPr></w:style>{}{}{}<w:style w:type="paragraph" w:styleId="ListBullet"><w:name w:val="List Bullet"/><w:basedOn w:val="Normal"/><w:pPr><w:tabs><w:tab w:val="left" w:pos="360"/></w:tabs><w:spacing w:after="60"/><w:ind w:left="360" w:hanging="360"/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="Footnote"><w:name w:val="Footnote Text"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:before="240"/></w:pPr><w:rPr><w:i/><w:sz w:val="18"/></w:rPr></w:style><w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:tblPr><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style><w:style w:type="table" w:styleId="Grid"><w:name w:val="Table Grid"/><w:basedOn w:val="TableNormal"/><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="808080"/><w:left w:val="single" w:sz="4" w:space="0" w:color="808080"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="808080"/><w:right w:val="single" w:sz="4" w:space="0" w:color="808080"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="808080"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="808080"/></w:tblBorders></w:tblPr></w:style></w:styles>"#,
         heading("Heading1", "heading 1", 32, 0),
-        heading("Heading2", "heading 2", 26, 1)
+        heading("Heading2", "heading 2", 26, 1),
+        heading("Heading3", "heading 3", 23, 2)
     )
 }
 
@@ -214,5 +266,22 @@ mod tests {
         assert!(doc.contains(">–<"));
         // Same report, same bytes.
         assert_eq!(bytes, super::build(&r).unwrap());
+    }
+
+    #[test]
+    fn plain_document() {
+        let d = crate::text::tests::sample();
+        let bytes = super::text(&d).unwrap();
+        let parts = check::parts(&bytes);
+        let doc = check::text(&parts, "word/document.xml");
+        assert!(doc.contains("Evidence &lt;pack&gt; &amp; notes"));
+        assert!(doc.contains(r#"<w:pStyle w:val="Heading3"/>"#));
+        assert!(doc.contains(r#"<w:pStyle w:val="ListBullet"/></w:pPr><w:r><w:t>•</w:t></w:r><w:r><w:tab/>"#));
+        assert!(doc.contains("<w:tblHeader/>"));
+        assert!(doc.contains("IK1 | Information"));
+        let styles = check::text(&parts, "word/styles.xml");
+        assert!(styles.contains(r#"w:styleId="ListBullet""#) && styles.contains(r#"w:styleId="Heading3""#));
+        assert!(!parts.iter().any(|p| p.0.ends_with(".png")));
+        assert!(check::text(&parts, "docProps/core.xml").contains("Evidence &lt;pack&gt;"));
     }
 }

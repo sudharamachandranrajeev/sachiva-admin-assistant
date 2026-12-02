@@ -16,6 +16,7 @@ use crate::{App, CommandResult, DB_FILE, err};
 
 const MANUAL: &str = "manual-";
 const BEFORE_RESTORE: &str = "before-restore-";
+const BEFORE_SYNC: &str = "before-sync-";
 const KEEP_MANUAL: usize = 20;
 const KEEP_BEFORE_RESTORE: usize = 5;
 pub const KEEP_PRE_UPDATE: usize = 3;
@@ -69,6 +70,11 @@ impl App {
         store.export(&dir.join(&name), Secret::Key(key)).map_err(err)?;
         prune(&dir, prefix, keep);
         Ok(name)
+    }
+
+    /// Before "Use the account's data" replaces the records here.
+    pub fn backup_before_sync(&self) -> CommandResult<String> {
+        self.backup_as(BEFORE_SYNC, KEEP_BEFORE_RESTORE)
     }
 
     /// Replace the database with `restored` (already locked with the device
@@ -161,6 +167,8 @@ fn kind(name: &str) -> &'static str {
         "manual"
     } else if name.starts_with(BEFORE_RESTORE) {
         "beforeRestore"
+    } else if name.starts_with(BEFORE_SYNC) {
+        "beforeSync"
     } else {
         "daily"
     }

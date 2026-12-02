@@ -171,6 +171,18 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve()
     }
 
+    // Starting another app's launcher activity needs no package visibility.
+    @Command
+    fun openTailscale(invoke: Invoke) {
+        val launch = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .setPackage("com.tailscale.ipn")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val ret = JSObject()
+        ret.put("opened", open(launch))
+        invoke.resolve(ret)
+    }
+
     private fun open(intent: Intent): Boolean =
         try {
             activity.startActivity(intent)

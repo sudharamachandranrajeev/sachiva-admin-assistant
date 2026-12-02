@@ -1,6 +1,6 @@
 [package]
 name = "sachiva"
-version = "0.5.0"
+version = "0.6.0"
 description = "Admin support desk: priorities, deadlines and reminders"
 license = "MIT"
 edition = "2024"
@@ -15,6 +15,7 @@ tauri-build = { version = "2.7.4", features = [] }
 [dependencies]
 sachiva-core = { version = "0.1.0", path = "../../core" }
 sachiva-export = { version = "0.1.0", path = "../../export" }
+brahma-sync = { version = "0.1.0", path = "../../sync" }
 tauri-plugin-sachiva-device = { version = "0.1.0", path = "../../plugins/device" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -23,11 +24,21 @@ tauri-plugin-notification = "2.8.0"
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-opener = "2"
+tauri-plugin-deep-link = "2"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-single-instance = "2"
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-updater = "2"
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 time = "0.3"
+# Brahma sync on a phone trusts the bundled Mozilla roots: reqwest's own
+# verifier needs a Java helper on Android.
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+webpki-root-certs = "1"
+
+[dev-dependencies]
+tempfile = "3"

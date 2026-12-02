@@ -33,6 +33,7 @@ warns you if something you type looks like a health number, phone number, birth 
 
 - 🎨 **Make it yours** – choose Blue glass, light, dark or system colours; mix raised depth, shadows, glow and accent colours.
 - 🗓️ **Import a calendar** – review events and dated tasks from an .ics file before adding them, with duplicate detection and confidentiality warnings.
+- 📓 **Log done** – write one line about something you finished, such as "Filled 14 of 16 cancelled slots". Sachiva reads it on your device, and you can correct what it read. See weekly, monthly and yearly totals, search your log, and add finished jobs with one tap. See [Log done](#log-done).
 - ⏱️ **Focus and time log** – start a timer on a job, stop it when finished, and review recorded sessions on the dashboard. The timer keeps running if the app closes.
 - 📝 **Create from a note** – paste a message, review its suggested title, deadline and priority, then add it. The original note stays with the job; extraction runs offline.
 - 🚦 **Priority and local suggestions** – change priority directly on a job; add levels and arrange them in the order you choose. By default Very high ranks above High and Extremely high above both. Sachiva can suggest a priority from similar jobs you reprioritised locally, for you to review.
@@ -209,6 +210,166 @@ flowchart LR
 - **Reminders** are worked out from the same rules, so the dashboard and your notifications always agree.
 - Every number on the dashboard explains itself: tap it.
 
+### Log done
+
+1. On the **Dashboard**, type what you finished in the **Log done** box. For example: "Booked 6 patients into Thursday's clinic".
+2. Press **Enter**. The entry is saved at once.
+3. Sachiva reads it on this device. It picks out the type of work, how many, the outcome and the skills it shows. No AI is used and nothing is sent anywhere.
+4. Open **Work log** to see your entries, newest first.
+5. If the reading is wrong, press **Fix reading**. Change the type, the number, the day or the skills. Sachiva remembers your fix for the next entry like it.
+
+You can also start a quick capture with `done:`. For example: `done: chased 3 POs`. It goes to the work log, not your jobs.
+
+The confidentiality check runs before each entry is saved. If it finds something that may identify a person, the entry is held. You choose: **Mask and log** swaps it for a placeholder such as `[name]`, **Log as typed** keeps it, or you edit it first.
+
+Entries can be archived and brought back. **Undo** takes back any change, including a fix and what Sachiva learned from it.
+
+**Totals.** The Work log page adds up what you logged for this week, this month or this year. Pick **Week**, **Month** or **Year**. Amounts are added up by type of work and unit, for example "40 cancellation slots" or "£1,500". An entry with no number counts as 1 time. Archived entries and work that did not happen ("Couldn't book…") are left out. Sachiva never shows streaks or missed days.
+
+**Weeks.** Entries are grouped by week, newest first. Each week shows its own totals.
+
+**Search and filters.**
+
+1. Type in **Search your log** to find words in your entries.
+2. Narrow the list by type of work, skill, KSF dimension or month.
+3. Press **Clear** to see everything again.
+
+Search runs inside the encrypted database. Nothing is sent anywhere.
+
+**Add to log?** Sachiva can suggest entries from work it already saw you finish in the last 14 days:
+
+- jobs marked done,
+- cancelled clinic slots you filled,
+- deliveries received and orders completed,
+- focus time of 5 minutes or more.
+
+Nothing is added unless you press **Add**. The confidentiality check runs first, as it does for typed entries. Press **Hide** to stop a suggestion for good. **Undo** brings it back. The Dashboard's **Log done** box shows how many suggestions are waiting.
+
+**Achievements.** Open **Work log**, then the **Achievements** tab. Milestones come from your totals, never from streaks:
+
+- 10, 50, 100, 250, 500 and 1,000 of a unit, such as "50 cancellation slots filled";
+- a type of work logged 10, 50 or 100 times with no number;
+- your best month for a unit, once you have 3 months of entries;
+- the first entry of a type of work, the first evidence of a skill, and all 12 skills;
+- a month above your usual range, using the same chart rules as Reports. This needs 15 months of entries.
+
+Each milestone shows the entry that reached it. It is saved when you reach it. Archiving or editing that entry later does not take it away. If you undo the change that reached it, the milestone goes too, because it was part of that change. **Next up** shows the 3 milestones you are closest to, for example "38 of 50 cancellation slots filled". When you reach one, a small note appears. There is no confetti, and nothing moves when reduced motion is on.
+
+**A quiet suggestion.** Once your log is 90 days old, Sachiva may show one line under **Log done**: a skill or KSF dimension with nothing logged in the last 90 days. For example: "You haven't logged anything about training or supporting colleagues since August. Done any lately?" There is only ever one. Tap it to see your entries about it, with the cursor in **Log done**. Press **Dismiss** to hide it for 30 days. **Undo** brings it back.
+
+**Friday reminder (optional).** In **Settings**, under **Work log**, tick **Remind me on Fridays to log what I finished** and pick a time (16:00 unless you change it). It is off until you turn it on. The reminder says how many **Add to log?** suggestions are waiting. Opening Sachiva within 12 hours of it takes you to the Work log. It never adds anything by itself, and there is no email.
+
+**Talk about this.** Open **Work log**, then **Talk about this**. Pick a skill or a KSF dimension. Sachiva shows:
+
+- your strongest entries first: ones with an outcome ("so no RTT breaches"), then ones with a number, then how far the work reached, then the newest;
+- totals behind them, for example "Filled 180 cancellation slots in 2026";
+- the milestones for it, such as "First evidence of Supporting others".
+
+Work that did not happen ("Couldn't book…") is never counted as evidence. It still shows in the log, marked **Not counted**.
+
+**STAR stories.** In **Talk about this**, tick one or more entries and press **Draft STAR story**. Sachiva fills Situation, Task, Action and Result from your entries and its own records. It does not use AI and it never makes text up. So:
+
+1. Each sentence shows where it came from, such as "From your entry on Wed 4 Nov".
+2. A part with nothing to go on becomes a question, such as "What changed because of this?"
+3. If an entry says "we", Sachiva asks what you did yourself. Answer in your words, or press **I did all of it**.
+4. Edit any sentence, add your own, and tag skills and KSF dimensions.
+5. Tick **I have read this through and it is right** to confirm the story.
+
+The confidentiality check runs each time you save, with the same **Mask** and **Keep as typed** choices as Log done. **Undo** works for drafts, edits, answers and deletes. Stories are in your backups and counted when you inspect one.
+
+**Appraisal.** The **Appraisal** tab has two parts.
+
+- **Month by month**: each month's totals, milestones, skills and KSF dimensions, and its 3 strongest entries.
+- **Appraisal evidence pack**: pick a date window (the last 12 months unless you change it). The pack groups your entries by KSF dimension and by skill, with totals, STAR stories (confirmed first; others marked "not yet confirmed") and milestones, each quoting its entry.
+
+You can add **My band**, **Band I'm aiming for**, and a note per KSF dimension on what the next band expects. These are your own words. Sachiva comes with no band data. Left empty, they are left out of the pack. Save the pack as **PDF**, **Word (.docx)** or **Markdown**. The confidentiality check runs over the whole pack first and masks what it finds. Sachiva then tells you how many items it masked.
+
+**AI help (optional, desktop only).** Sachiva works fully without AI. On a computer you can turn on AI help to reword a story or get follow-up questions. It is off until you turn it on, and it is not in the Android app.
+
+1. Open **Settings**, then **AI help**, and tick **Use AI help**.
+2. Pick **My Claude Code (claude -p)** to use the Claude Code already installed and signed in on this computer. Or pick **Local Ollama** to use a model running on this computer, and choose the model.
+3. Sachiva says plainly whether it found Claude Code or Ollama. Press **Check again** after installing one.
+
+Then two buttons appear in the Work log:
+
+- **Polish this story** (on a STAR story): plainer wording with the same facts. It shows beside your words, part by part. Each new sentence must point at one of your entries. Sentences that add a number or turn "we" into "I" are left out. Press **Use this wording** for a part, or **Keep mine**. The story goes back to "not yet confirmed", the confidentiality check runs as for any edit, and **Undo** puts your words back.
+- **Ask me about this** (on an entry or a story): up to 3 follow-up questions, such as "What changed because of this?". You answer in your own words, and only your answer is saved, through the normal save and check.
+
+**What is sent.** Before anything goes, a preview shows the exact text, the AI it goes to and the model. The confidentiality check runs first, so names, phone and NHS numbers and similar details are already replaced with placeholders such as `[name]`. Nothing is sent until you press **Send**. Press **Stop** to end a request that is taking too long; it gives up by itself after 90 seconds. Only the entry or story you picked is sent: never your jobs, other entries or settings.
+
+- With Claude Code, the text goes to Anthropic under your own Claude account and sign-in. Sachiva runs it with no tools, and stores no API keys.
+- With Ollama, the text stays on this computer. Sachiva only talks to Ollama at `127.0.0.1`.
+
+**What was sent.** Settings → AI help → **What was sent** lists each request with its text. Press **Clear this list** to empty it.
+
+**Turn it off.** Untick **Use AI help** in Settings. All AI buttons disappear at once.
+
+### Sharing with Udyoga and Vidya
+
+Udyoga turns your work log into CV bullets and interview stories. Vidya suggests what to learn next. Sachiva can
+share the log with them in two ways. Both are off until you turn them on, and both carry the same message: the last
+24 months of entries, totals, milestones, the gap suggestion and your STAR stories. Names, phone and NHS numbers and
+similar details are already masked. The confidentiality check runs over all of it again before anything is written.
+Your AI help settings and the list of what was sent never go.
+
+**A file in a folder (desktop)**
+
+1. Open **Work log → Share**.
+2. Press **Choose folder…** and pick a folder, such as your career file folder. Sachiva remembers it on this device
+   and writes `sachiva-work-log.json` there at once.
+3. Press **Write now** whenever you want a fresh copy. Or tick **Keep it up to date**: Sachiva then rewrites the file
+   a few seconds after the log changes. The page shows when the file was last written.
+
+The file is written whole (to a temporary name, then renamed), so Udyoga or Vidya never read half a file.
+
+**Save a copy (Android)**
+
+A phone cannot keep a file in a folder up to date by itself. On **Work log → Share**, press **Save a copy…** and
+choose where to save it. Use Brahma sync to keep your other devices up to date.
+
+**Brahma sync**
+
+1. Open **Settings → Sync**.
+2. Enter your Brahma server address, email and password and press **Sign in**. The first time on a device, Sachiva
+   asks for your account's recovery key once. Or choose **Use a link from another device**: paste the pairing link
+   from a device that is already signed in, check the code matches, and approve it there.
+3. If this device already has records, Sachiva asks once how to start: **Merge (keep both)** keeps what is here and
+   adds the account's records; **Use the account's data** backs this device up first (Settings → Backups), then
+   replaces its records with the account's. A new, empty device just syncs.
+4. That is all. Sachiva syncs a few seconds after each change, when it opens, when you come back to it after a
+   minute, when you leave it, and every 15 minutes. **Sync now** syncs at once; **Check connection** asks the server
+   if it is there. A short line in the sidebar (on a phone, on Home) says "Synced 2 min ago", "3 changes waiting",
+   "Offline: changes are saved here" or "Can't reach your sync server. Is Tailscale on?". While the server cannot
+   be reached, Sachiva tries less often, down to every 15 minutes; your edits never wait for it.
+
+Every Sachiva record syncs, end to end encrypted: jobs and the trash, templates, waiting lists, counts, clinic
+references and slots, focus sessions, priority levels, calendar imports, the work log with its milestones and
+stories, reminder settings and the Friday prompt. The shared work log for Udyoga and Vidya syncs too. Settings that
+belong to one device stay on it: the look and theme, AI help and its sent log, window and tray, starting with the
+computer, updates, undo history, backups and the recovery key.
+
+Each device has a name (at first the computer's name, or "Android phone") that your other devices show in
+**Settings → Sync → Devices**, with when each last changed anything. A focus timer runs on the device that started
+it; the others show it as running there, and stop it there. When two devices change the same record, the later
+change is kept and the other one is listed under **Changes replaced on another device** to bring back if you need it.
+
+If another device runs a newer Sachiva, records it made in a newer format wait on this device, untouched, and the
+dashboard says "N items were made by a newer Sachiva. Update this device." with a button that checks for updates
+(or opens the download page when update checks are off). When the account needs a newer Sachiva everywhere, an
+older device keeps receiving but stops sending, and says "Your other devices use a newer Sachiva. Update this device
+to keep syncing." Nothing is lost: after the update everything catches up.
+
+If you use an application firewall, allow Sachiva to reach your sync server (on Tailscale, its `.ts.net` address
+or 100.64.0.0/10).
+
+The sign-in and keys are kept in your computer's password store (on Android, encrypted with the database key,
+which the phone's secure key store protects). **Sign out** removes them from this device; your account and your other
+devices keep their copy.
+
+For app developers: the message format is in [`docs/work-log-bridge.md`](docs/work-log-bridge.md) and
+[`docs/work-log-v1.schema.json`](docs/work-log-v1.schema.json), with an example in
+[`docs/fixtures/work-log-v1.json`](docs/fixtures/work-log-v1.json).
+
 ### Targets, waiting lists and reports
 
 **Keep a count**
@@ -250,7 +411,10 @@ description.
 
 ## 🔒 Your data
 
-- Everything stays on your device. Sachiva sends nothing anywhere and needs no account.
+- Everything stays on your device. Sachiva sends nothing anywhere and needs no account. There are three
+  exceptions, all off unless you turn them on: optional AI help, which sends only the text you see in a preview
+  after you press **Send**; sharing your work log with Udyoga and Vidya (a file you place); and Brahma sync, which keeps your records
+  on your own devices through your own server, end to end encrypted. See [Sharing with Udyoga and Vidya](#sharing-with-udyoga-and-vidya).
 - The database is encrypted (SQLCipher). Its key is kept in your computer's password store, or in the
   phone's secure key store on Android.
 - A backup is made once a day; the last 14 are kept, encrypted with the same key.
