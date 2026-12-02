@@ -29,7 +29,7 @@ class AppState {
   /** A quiet note when a work-log milestone is reached. */
   unlocked = $state<string | null>(null)
   /** The Work log page's tab. */
-  logTab = $state<'log' | 'achievements' | 'talk' | 'stories' | 'appraisal'>('log')
+  logTab = $state<'log' | 'achievements' | 'talk' | 'stories' | 'appraisal' | 'share'>('log')
   /** The STAR story open in the Stories tab. */
   openStory = $state<string | null>(null)
   /** Bumped on every change so lists that fetch their own data reload. */

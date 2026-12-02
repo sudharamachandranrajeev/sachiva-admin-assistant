@@ -9,6 +9,7 @@
   import ThemeControls from './ThemeControls.svelte'
   import BackupsPanel from './BackupsPanel.svelte'
   import UpdatesPanel from './UpdatesPanel.svelte'
+  import SyncPanel from './SyncPanel.svelte'
   import icalLicense from './licenses/ical-js-MPL-2.0.txt?raw'
   import lucideLicense from './licenses/lucide-ISC.txt?raw'
 
@@ -333,7 +334,8 @@
 <section class="card">
   <h2>Your data</h2>
   <p class="muted">
-    Everything stays on this device, in an encrypted database. Nothing is sent anywhere. The key that opens it is kept in
+    Everything stays on this device, in an encrypted database. Nothing is sent anywhere unless you share your work log
+    (Work log › Share, or Sync below). The key that opens it is kept in
     {app.status?.keyStorage ? where[app.status.keyStorage] : 'a safe place on this device'}.
   </p>
 
@@ -354,6 +356,8 @@
   <h3>Deleted jobs</h3>
   <p class="hint">Deleted jobs stay in the trash for 30 days, so you can restore them from Tasks, then go for good.</p>
 </section>
+
+<SyncPanel />
 
 <UpdatesPanel />
 

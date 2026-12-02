@@ -294,6 +294,47 @@ Then two buttons appear in the Work log:
 
 **Turn it off.** Untick **Use AI help** in Settings. All AI buttons disappear at once.
 
+### Sharing with Udyoga and Vidya
+
+Udyoga turns your work log into CV bullets and interview stories. Vidya suggests what to learn next. Sachiva can
+share the log with them in two ways. Both are off until you turn them on, and both carry the same message: the last
+24 months of entries, totals, milestones, the gap suggestion and your STAR stories. Names, phone and NHS numbers and
+similar details are already masked. The confidentiality check runs over all of it again before anything is written.
+Your AI help settings and the list of what was sent never go.
+
+**A file in a folder (desktop)**
+
+1. Open **Work log → Share**.
+2. Press **Choose folder…** and pick a folder, such as your career file folder. Sachiva remembers it on this device
+   and writes `sachiva-work-log.json` there at once.
+3. Press **Write now** whenever you want a fresh copy. Or tick **Keep it up to date**: Sachiva then rewrites the file
+   a few seconds after the log changes. The page shows when the file was last written.
+
+The file is written whole (to a temporary name, then renamed), so Udyoga or Vidya never read half a file.
+
+**Save a copy (Android)**
+
+A phone cannot keep a file in a folder up to date by itself. On **Work log → Share**, press **Save a copy…** and
+choose where to save it. Use Brahma sync to keep your other devices up to date.
+
+**Brahma sync**
+
+1. Open **Settings → Sync**.
+2. Enter your Brahma server address, email and password and press **Sign in**. The first time on a device, Sachiva
+   asks for your account's recovery key once. Or choose **Use a link from another device**: paste the pairing link
+   from a device that is already signed in, check the code matches, and approve it there.
+3. That is all. Sachiva syncs a few seconds after the log changes and each time it opens. **Sync now** syncs at
+   once; the panel shows when it last synced.
+
+Only the shared work log syncs, as one end-to-end encrypted row. Your jobs, clinic records and settings stay on this
+device. The sign-in and keys are kept in your computer's password store (on Android, encrypted with the database key,
+which the phone's secure key store protects). **Sign out** removes them from this device; your account and your other
+devices keep their copy.
+
+For app developers: the message format is in [`docs/work-log-bridge.md`](docs/work-log-bridge.md) and
+[`docs/work-log-v1.schema.json`](docs/work-log-v1.schema.json), with an example in
+[`docs/fixtures/work-log-v1.json`](docs/fixtures/work-log-v1.json).
+
 ### Targets, waiting lists and reports
 
 **Keep a count**
@@ -335,8 +376,10 @@ description.
 
 ## 🔒 Your data
 
-- Everything stays on your device. Sachiva sends nothing anywhere and needs no account. The one exception is
-  optional AI help: off unless you turn it on, and then only the text you see in a preview, after you press **Send**.
+- Everything stays on your device. Sachiva sends nothing anywhere and needs no account. There are two
+  exceptions, both off unless you turn them on: optional AI help, which sends only the text you see in a preview
+  after you press **Send**; and sharing your work log with Udyoga and Vidya (a file you place, or Brahma sync of
+  that one masked log). See [Sharing with Udyoga and Vidya](#sharing-with-udyoga-and-vidya).
 - The database is encrypted (SQLCipher). Its key is kept in your computer's password store, or in the
   phone's secure key store on Android.
 - A backup is made once a day; the last 14 are kept, encrypted with the same key.

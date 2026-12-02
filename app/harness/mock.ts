@@ -10,7 +10,9 @@
 // bands (band settings filled in), ai (AI help on: claude or ollama),
 // aipreview (the send preview for Polish this story), aipolish (the
 // polished suggestion beside the story), aiask (questions on a log entry),
-// aisent (Settings, What was sent, shown).
+// aisent (Settings, What was sent, shown), shared (Work log Share: a folder
+// chosen, kept up to date), synced (Settings Sync: signed in), syncjoin
+// (Sync: waiting for the other device to approve).
 import { mockIPC } from '@tauri-apps/api/mocks'
 import demo from './demo.json'
 
@@ -234,6 +236,14 @@ const logMonths = [
     ksf: [{ id: 'ksf:ik1', label: 'IK1 Information processing', entries: 1 }],
     top: [ev(workLog[4], ['Has a number']), evidence[1], ev(workLog[6], ['Has a number'])] },
 ]
+const shared = Boolean(p.get('shared'))
+let shareStatus: any = { folder: shared ? '/home/user/Documents/Career' : null, fileName: 'sachiva-work-log.json',
+  keepUpToDate: shared, lastWritten: shared ? '2026-11-04T16:05:00Z' : null, lastError: null,
+  canUseFolder: (p.get('platform') ?? 'linux') !== 'android' }
+const signedOut = { signedIn: false, server: null, email: null, needsRecovery: false, joinCode: null, lastSync: null, lastError: null, pending: 0 }
+let syncStatus: any = p.get('synced')
+  ? { ...signedOut, signedIn: true, server: 'https://sync.example.org', email: 'you@example.org', lastSync: '2026-11-04T16:05:00Z' }
+  : p.get('syncjoin') ? { ...signedOut, joinCode: '482 913' } : signedOut
 let bands: any = p.get('bands') ? { myBand: 'Band 3', aimingFor: 'Band 4', nextBand: { core4: 'Leads a small change to how the clinic list is run.' } }
   : { myBand: '', aimingFor: '', nextBand: {} }
 const packOf = (from: string, to: string) => {
@@ -347,6 +357,18 @@ mockIPC((cmd, args: any) => {
         message: 'Story title: Filling ENT cancellation slots\n\nSentences, one per line, as part | entry | text:\naction | e1 | I filled 14 of 16 cancellation slots for [name].' },
       { at: '2026-11-04T16:40:00Z', action: 'askEntry', provider: 'ollama', model: 'llama3.2:3b', message: 'Work-log entry:\nRang [name] on [phone] to rebook' }]
     case 'accept_work_log_polish': return { value: { ...stories[0], [args.part]: args.sentences, revision: stories[0].revision + 1 }, findings: [] }
+    case 'share_status': return shareStatus
+    case 'share_pick_folder': shareStatus = { ...shareStatus, folder: '/home/user/Documents/Career', lastWritten: '2026-11-04T16:05:00Z' }; return shareStatus
+    case 'share_write_now': shareStatus = { ...shareStatus, lastWritten: '2026-11-04T16:06:00Z' }; return shareStatus
+    case 'share_keep_up_to_date': shareStatus = { ...shareStatus, keepUpToDate: args.on }; return shareStatus
+    case 'share_save_copy': return true
+    case 'sync_status': case 'sync_join_check': return syncStatus
+    case 'sync_sign_in': syncStatus = { ...syncStatus, signedIn: true, server: args.server, email: args.email, lastSync: '2026-11-04T16:05:00Z' }; return syncStatus
+    case 'sync_recovery': syncStatus = { ...syncStatus, signedIn: true, needsRecovery: false }; return syncStatus
+    case 'sync_link': syncStatus = { ...syncStatus, joinCode: '482 913' }; return { kind: 'pair', server: null, view: syncStatus }
+    case 'sync_cancel_join': syncStatus = { ...syncStatus, joinCode: null }; return null
+    case 'sync_now': syncStatus = { ...syncStatus, lastSync: '2026-11-04T16:07:00Z' }; return syncStatus
+    case 'sync_sign_out': syncStatus = signedOut; return syncStatus
     case 'plugin:event|listen': return 1
     default: return null
   }

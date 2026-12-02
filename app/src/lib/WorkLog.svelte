@@ -11,6 +11,7 @@
   import LogDone, { catalogue } from './LogDone.svelte'
   import LogAchievements from './LogAchievements.svelte'
   import LogAppraisal from './LogAppraisal.svelte'
+  import LogShare from './LogShare.svelte'
   import LogStories from './LogStories.svelte'
   import LogTalk from './LogTalk.svelte'
   import LogGap from './LogGap.svelte'
@@ -144,7 +145,7 @@
 </div>
 
 <div class="tabs" role="tablist" aria-label="Work log">
-  {#each [['log', 'Log'], ['achievements', 'Achievements'], ['talk', 'Talk about this'], ['stories', 'Stories'], ['appraisal', 'Appraisal']] as [id, name] (id)}
+  {#each [['log', 'Log'], ['achievements', 'Achievements'], ['talk', 'Talk about this'], ['stories', 'Stories'], ['appraisal', 'Appraisal'], ['share', 'Share']] as [id, name] (id)}
     <button role="tab" aria-selected={app.logTab === id} class:sel={app.logTab === id} onclick={() => (app.logTab = id as typeof app.logTab)}>{name}</button>
   {/each}
 </div>
@@ -157,6 +158,8 @@
   <LogStories />
 {:else if app.logTab === 'appraisal'}
   <LogAppraisal />
+{:else if app.logTab === 'share'}
+  <LogShare />
 {:else}
 <LogDone bind:this={logBox} />
 <LogGap onOpen={openGap} />
@@ -335,7 +338,7 @@
     gap: 4px;
     margin: 14px 0 0;
     border-bottom: 1px solid var(--line);
-    /* Five tabs do not fit a phone: they scroll sideways. */
+    /* Six tabs do not fit a phone: they scroll sideways. */
     overflow-x: auto;
     scrollbar-width: none;
   }

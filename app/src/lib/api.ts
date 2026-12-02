@@ -378,6 +378,38 @@ export interface RollbackPlan {
   needsRestore: boolean
 }
 
+/** Work log > Share: the file for Udyoga and Vidya, kept on this device. */
+export interface ShareStatus {
+  folder: string | null
+  fileName: string
+  /** Rewrite the file after log changes. Off until the user turns it on. */
+  keepUpToDate: boolean
+  lastWritten: string | null
+  lastError: string | null
+  /** False on Android: only Save a copy is offered there. */
+  canUseFolder: boolean
+}
+
+/** Settings > Sync: Brahma sync of the shared work-log row. */
+export interface SyncStatus {
+  signedIn: boolean
+  server: string | null
+  email: string | null
+  /** Signed in, but the account's recovery key is needed once. */
+  needsRecovery: boolean
+  /** Shown while the other device is asked to approve a join. */
+  joinCode: string | null
+  lastSync: string | null
+  lastError: string | null
+  pending: number
+}
+
+export interface SyncLinkDone {
+  kind: 'pair' | 'moved' | 'setup'
+  server: string | null
+  view: SyncStatus
+}
+
 export type Page = 'releases' | 'bug' | 'idea'
 
 export interface Progress {
@@ -621,6 +653,20 @@ export const api = {
   workLogPack: (from: string | null, to: string | null) => invoke<Pack>('work_log_pack', { from, to }),
   exportAppraisalPack: (from: string | null, to: string | null, format: DocFormat) =>
     invoke<PackSaved>('export_appraisal_pack', { from, to, format }),
+  shareStatus: () => invoke<ShareStatus>('share_status'),
+  sharePickFolder: () => invoke<ShareStatus>('share_pick_folder'),
+  shareWriteNow: () => invoke<ShareStatus>('share_write_now'),
+  shareKeepUpToDate: (on: boolean) => invoke<ShareStatus>('share_keep_up_to_date', { on }),
+  /** False when the user cancelled the save dialog. */
+  shareSaveCopy: () => invoke<boolean>('share_save_copy'),
+  syncStatus: () => invoke<SyncStatus>('sync_status'),
+  syncSignIn: (server: string, email: string, password: string) => invoke<SyncStatus>('sync_sign_in', { server, email, password }),
+  syncRecovery: (recoveryKey: string) => invoke<SyncStatus>('sync_recovery', { recoveryKey }),
+  syncLink: (link: string) => invoke<SyncLinkDone>('sync_link', { link }),
+  syncJoinCheck: () => invoke<SyncStatus>('sync_join_check'),
+  syncCancelJoin: () => invoke<null>('sync_cancel_join'),
+  syncNow: () => invoke<SyncStatus>('sync_now'),
+  syncSignOut: () => invoke<SyncStatus>('sync_sign_out'),
   fridayPrompt: () => invoke<FridayPrompt>('get_friday_prompt'),
   setFridayPrompt: (prompt: FridayPrompt) => invoke<null>('set_friday_prompt', { prompt }),
   fridayOpensLog: () => invoke<boolean>('friday_opens_log'),
