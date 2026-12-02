@@ -7,7 +7,10 @@
 // (achievements, talk, stories, appraisal), nogap (no gap suggestion), unlock
 // (a milestone just reached), friday (the Friday reminder is on), story (open
 // the first STAR story), storyheld (saving it meets a checker finding),
-// bands (band settings filled in).
+// bands (band settings filled in), ai (AI help on: claude or ollama),
+// aipreview (the send preview for Polish this story), aipolish (the
+// polished suggestion beside the story), aiask (questions on a log entry),
+// aisent (Settings, What was sent, shown).
 import { mockIPC } from '@tauri-apps/api/mocks'
 import demo from './demo.json'
 
@@ -184,6 +187,26 @@ let stories: any[] = [
     competencies: ['supporting', 'teamwork'], ksf: ['core2', 'g6'], confirmed: true, questions: [],
     createdAt: '2026-10-29T10:00:00Z', updatedAt: '2026-10-30T10:00:00Z', revision: 3 },
 ]
+// AI help: off unless the hash says otherwise, and never on Android.
+const aiOn = p.get('ai')
+let aiSettings = { enabled: Boolean(aiOn), provider: aiOn === 'ollama' ? 'ollama' : 'claudeCode', ollamaModel: 'llama3.2:3b',
+  ollamaHost: '127.0.0.1:11434', timeoutSecs: 90 }
+const aiPolish = () => {
+  const s = structuredClone(stories[0])
+  s.action = [sentence('We filled 6 cancellation slots between us.', workLog[5], 'ai', true), sentence('I filled 14 of the 16 cancellation slots.', workLog[0], 'ai')]
+  s.result = [sentence('As a result, there were no RTT breaches.', workLog[0], 'ai')]
+  return { story: s, parts: ['action', 'result'],
+    dropped: [{ text: 'This saved patients 30 hours of waiting.', why: 'It has a number that is not in your log (30).' }] }
+}
+const aiPreview = (r: any) => ({
+  token: 'synthetic', action: r.kind, title: r.kind === 'polishStory' ? 'Polish this story' : 'Ask me about this',
+  provider: aiSettings.provider === 'ollama' ? 'Local Ollama' : 'My Claude Code (claude -p)',
+  model: aiSettings.provider === 'ollama' ? aiSettings.ollamaModel : 'your Claude Code default',
+  system: 'You tidy the wording of a STAR interview story written by an NHS admin worker. Keep every fact exactly…',
+  message: r.kind === 'polishStory'
+    ? 'Story title: Filling ENT cancellation slots\n\nSentences, one per line, as part | entry | text:\nsituation | e1 | This was on the ENT Clinic A waiting list, which had RTT targets.\naction | e2 | We filled 6 cancellation slots.\naction | e1 | I filled 14 of 16 cancellation slots.\nresult | e1 | So no RTT breaches.'
+    : `Work-log entry:\n${workLog.find((e: any) => e.id === r.entryId)?.text ?? ''}`,
+  format: '{"type":"object","properties":{"sentences":…}}' })
 const topicList = {
   competencies: logCatalogue.competencies.map((c) => ({ id: `competency:${c.id}`, label: c.label,
     entries: workLog.filter((e) => !e.archived && !e.reading.negated && e.reading.competencies.includes(c.id)).length })),
@@ -305,6 +328,25 @@ mockIPC((cmd, args: any) => {
     case 'preview_report': return args.req.kind === 'waitingList' ? demo.waiting : demo.performance
     case 'new_task': return { ...demo.dashboard.items[0].task, id: crypto.randomUUID(), title: args.title }
     case 'plugin:app|version': return '0.1.0'
+    case 'get_ai_help': return { available: (p.get('platform') ?? 'linux') !== 'android', settings: aiSettings }
+    case 'set_ai_help': aiSettings = args.settings; return aiSettings
+    case 'ai_check': return {
+      claude: { ready: true, message: 'Claude Code 2.1.0 is ready. Sachiva runs it as you, with your own sign-in, and stores no key.', models: [] },
+      ollama: { ready: true, message: 'Ollama is running with llama3.2:3b.', models: ['gemma3:1b', 'llama3.2:3b'] } }
+    case 'ai_prepare': return aiPreview(args.request)
+    case 'ai_send':
+      return p.get('aiask')
+        ? { kind: 'questions', entryId: workLog[0].id, storyId: null, questions: [
+          { text: 'How many patients were offered a slot but could not come?', part: null },
+          { text: 'Who asked you to fill the slots, or did you spot them yourself?', part: null },
+          { text: 'What would have happened if the slots had stayed empty?', part: null }] }
+        : { kind: 'polish', storyId: stories[0].id, revision: stories[0].revision, suggestion: aiPolish() }
+    case 'ai_stop': case 'ai_cancel': case 'clear_ai_sent_log': return null
+    case 'ai_sent_log': return [
+      { at: '2026-11-05T10:12:00Z', action: 'polishStory', provider: 'claudeCode', model: 'your Claude Code default',
+        message: 'Story title: Filling ENT cancellation slots\n\nSentences, one per line, as part | entry | text:\naction | e1 | I filled 14 of 16 cancellation slots for [name].' },
+      { at: '2026-11-04T16:40:00Z', action: 'askEntry', provider: 'ollama', model: 'llama3.2:3b', message: 'Work-log entry:\nRang [name] on [phone] to rebook' }]
+    case 'accept_work_log_polish': return { value: { ...stories[0], [args.part]: args.sentences, revision: stories[0].revision + 1 }, findings: [] }
     case 'plugin:event|listen': return 1
     default: return null
   }
@@ -322,6 +364,19 @@ if (p.get('storyheld')) {
   if (area) { area.value += ' Mrs Smith said thank you.'; area.dispatchEvent(new Event('input', { bubbles: true })) }
   await new Promise((r) => setTimeout(r, 100))
   ;[...document.querySelectorAll<HTMLButtonElement>('.actions button')].find((b) => b.textContent?.trim() === 'Save')?.click()
+}
+if (p.get('aipreview') || p.get('aipolish') || p.get('aiask')) {
+  await new Promise((r) => setTimeout(r, 400))
+  const label = p.get('aiask') ? 'Ask me about this' : 'Polish this story'
+  ;[...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === label)?.click()
+  if (!p.get('aipreview')) {
+    await new Promise((r) => setTimeout(r, 300))
+    ;[...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((b) => b.textContent?.trim() === 'Send')?.click()
+  }
+}
+if (p.get('aisent')) {
+  await new Promise((r) => setTimeout(r, 400))
+  ;[...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Show what was sent')?.click()
 }
 if (p.get('unlock')) app.unlocked = 'Milestone reached: 10 cancellation slots filled'
 if (p.get('work')) {app.view='lists';app.clinicTab='work'}
