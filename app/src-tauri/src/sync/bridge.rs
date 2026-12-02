@@ -442,7 +442,7 @@ impl Bridge {
     }
 
     /// Make a replaced version the current one here and, once sent, on every
-    /// device. One undo step where undo knows the record.
+    /// device. True when it is one undo step (undo knows the record).
     pub fn restore(
         &self,
         store: &mut Store,
@@ -450,7 +450,7 @@ impl Bridge {
         tbl: &str,
         id: &str,
         now: Timestamp,
-    ) -> Result<(), SyncError> {
+    ) -> Result<bool, SyncError> {
         let k = find_kept(sync, tbl, id)?;
         let e = entity(tbl).ok_or_else(|| SyncError::Message("Sachiva does not keep that kind of record.".into()))?;
         let row = match decode(&kept_row(&k), self.known) {
@@ -462,9 +462,10 @@ impl Bridge {
                 ));
             }
         };
-        store.restore_replaced(e, id, row.as_ref(), now).map_err(store_err)?;
+        let undoable = store.restore_replaced(e, id, row.as_ref(), now).map_err(store_err)?;
         sync.dismiss_kept(&k)?;
-        self.review(store, sync)
+        self.review(store, sync)?;
+        Ok(undoable)
     }
 
     /// Forget a replaced version: the newer change stays.

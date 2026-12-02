@@ -4,7 +4,7 @@
   import { app } from './state.svelte'
   import { fromInput, minutesToTomorrowMorning, toInput, when } from './time'
   import WorkflowFields from './WorkflowFields.svelte'
-  import { priorityId, priorityLabel, setTaskPriority } from './importance'
+  import { priorityId, priorityLabel, setTaskPriority, shownPriorityId } from './importance'
   import type { PrioritySuggestion } from './api'
 
   let { task: initial, isNew }: { task: Task; isNew: boolean } = $props()
@@ -326,7 +326,7 @@
       </label>
       <div class="field-group">
         <span class="label">Importance</span>
-        <select aria-label="Priority" value={priorityId(t)} onchange={(e) => setTaskPriority(t, e.currentTarget.value)}>
+        <select aria-label="Priority" value={shownPriorityId(t, app.priorityConfig)} onchange={(e) => setTaskPriority(t, e.currentTarget.value)}>
           {#each app.priorityConfig.levels as p (p.id)}<option value={p.id}>{p.label}</option>{/each}
         </select>
         <button class="btn" onclick={() => (app.managingPriorities = true)}>Add or reorder priorities</button>

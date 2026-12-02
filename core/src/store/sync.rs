@@ -436,7 +436,7 @@ impl Store {
     /// version: written here and queued, so it wins on every device. `None`
     /// puts back a deletion. One undo step where undo knows the record
     /// (not for counts, figures and settings).
-    pub fn restore_replaced(&mut self, entity: &str, id: &str, row: Option<&RowData>, now: Timestamp) -> Result<()> {
+    pub fn restore_replaced(&mut self, entity: &str, id: &str, row: Option<&RowData>, now: Timestamp) -> Result<bool> {
         if let Some(row) = row {
             check(entity, id, &row.json)?;
         }
@@ -461,7 +461,7 @@ impl Store {
         }
         write(&tx, entity, id, row)?;
         tx.commit()?;
-        Ok(())
+        Ok(undoable)
     }
 
     /// A milestone a tombstone from another device just removed, put back
@@ -980,7 +980,7 @@ mod tests {
         let row = RowData { json: serde_json::to_string(&theirs).unwrap(), updated: now().as_second(), trashed: None };
         s.apply_remote("task", &t.id, Some(&row)).unwrap();
         take(&mut s);
-        s.restore_replaced("task", &t.id, Some(&mine), now()).unwrap();
+        assert!(s.restore_replaced("task", &t.id, Some(&mine), now()).unwrap(), "undoable");
         assert_eq!(s.task(&t.id).unwrap().title, "Order gloves");
         assert_eq!(take(&mut s), set(&[("task", &t.id)]));
         assert_eq!(s.undo().unwrap().unwrap().label, "restore a replaced change");
@@ -992,7 +992,7 @@ mod tests {
         assert_eq!(s.task(&t.id).unwrap().title, theirs.title);
         take(&mut s);
         let settings = RowData { json: r#"{"weekends":true}"#.into(), updated: 0, trashed: None };
-        s.restore_replaced("setting", "reminders.settings", Some(&settings), now()).unwrap();
+        assert!(!s.restore_replaced("setting", "reminders.settings", Some(&settings), now()).unwrap());
         assert_eq!(take(&mut s), set(&[("setting", "reminders.settings")]));
         let bad = RowData { json: r#"{"id":5}"#.into(), updated: 0, trashed: None };
         assert!(s.restore_replaced("task", &t.id, Some(&bad), now()).is_err());
@@ -1015,7 +1015,7 @@ mod tests {
         assert!(held(
             s.set("reminders.settings", &crate::reminders::Settings { weekends: true, ..Default::default() })
         ));
-        assert!(held(s.restore_replaced("task", &t.id, None, now())));
+        assert!(held(s.restore_replaced("task", &t.id, None, now()).map(drop)));
         assert_eq!(s.task(&t.id).unwrap().title, "Order gloves");
         assert_eq!(s.queued().unwrap(), 0, "nothing goes out");
         // Other rows are untouched; a held job in the trash is not purged.

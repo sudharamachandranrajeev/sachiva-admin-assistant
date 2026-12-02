@@ -120,9 +120,6 @@ pub struct Progress {
     pub disagree: bool,
 }
 
-/// Said on a card whose totals came out below zero.
-pub const DISAGREE: &str = "Totals from two devices disagree — check the corrections";
-
 /// A shown total never goes below zero; `flag` notes when one would have.
 fn shown(total: i64, flag: &mut bool) -> i64 {
     if total < 0 {

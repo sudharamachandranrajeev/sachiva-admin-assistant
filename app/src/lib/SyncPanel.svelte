@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { api, message, type SyncStatus } from './api'
+  import { api, message, type Replaced, type SyncStatus } from './api'
   import { app } from './state.svelte'
+  import { replacedCount, replacedFrom, replacedName } from './sync'
 
   // Settings > Sync: a Brahma account keeps the shared work log up to date
   // for Udyoga and Vidya on your other devices. Only that one row syncs;
@@ -18,8 +19,16 @@
 
   const when = (s: string | null) => (s ? new Date(s).toLocaleString() : 'not yet')
 
+  // Changes a newer edit from another device replaced: never lost silently.
+  let replaced = $state<Replaced[]>([])
+
   onMount(() => {
     api.syncStatus().then((s) => (status = s)).catch((e) => (error = message(e)))
+  })
+  $effect(() => {
+    void app.version
+    void status?.lastSync
+    api.syncReplaced().then((r) => (replaced = r), () => (replaced = []))
   })
 
   // While the other device is asked to approve, look every few seconds.
@@ -71,6 +80,19 @@
       status = await api.syncNow()
       if (!status.lastError) app.say('Synced.')
     })
+  const restore = (r: Replaced) =>
+    run(async () => {
+      const undo = await api.syncRestoreReplaced(r.table, r.id)
+      await app.refresh()
+      status = await api.syncStatus()
+      app.say(`Restored: ${replacedName(r)}. It goes to your other devices next.`, { undo })
+    })
+  const dismiss = (r: Replaced) =>
+    run(async () => {
+      await api.syncDismissReplaced(r.table, r.id)
+      replaced = await api.syncReplaced()
+      status = await api.syncStatus()
+    })
   const signOut = () =>
     run(async () => {
       status = await api.syncSignOut()
@@ -96,6 +118,12 @@
       Last synced: {when(status.lastSync)}{#if status.pending}{' · '}{status.pending} waiting to send{/if}. Sachiva syncs a
       few seconds after the log changes and when it opens.
     </p>
+    {#if status.replaced || status.clashes}
+      <p class="badges">
+        {#if status.replaced}<span class="badge">{replacedCount(status.replaced)}</span>{/if}
+        {#if status.clashes}<span class="badge red">{status.clashes} booking {status.clashes === 1 ? 'clash' : 'clashes'} to check</span>{/if}
+      </p>
+    {/if}
     {#if status.lastError}<p class="error" role="alert">{status.lastError}</p>{/if}
     <div class="row">
       <button class="btn p" disabled={busy} onclick={syncNow}>Sync now</button>
@@ -146,6 +174,30 @@
       </div>
     {/if}
   {/if}
+  {#if replaced.length}
+    <div class="box">
+      <b>Changes replaced on another device</b>
+      <p class="hint">
+        The same record was changed on two devices before they synced. The newer change is in use; the other one is kept
+        here. Restore puts it back on every device; Dismiss keeps the newer one.
+      </p>
+      <ul class="replaced">
+        {#each replaced as r (r.table + r.id)}
+          <li>
+            <div>
+              <div class="name">{replacedName(r)}</div>
+              <div class="hint">{replacedFrom(r, when)}</div>
+              {#if !r.canRestore}<div class="hint">Made by a newer Sachiva. Update this device to restore it.</div>{/if}
+            </div>
+            <div class="row">
+              <button class="btn" disabled={busy || !r.canRestore} onclick={() => restore(r)}>Restore</button>
+              <button class="btn" disabled={busy} onclick={() => dismiss(r)}>Dismiss</button>
+            </div>
+          </li>
+        {/each}
+      </ul>
+    </div>
+  {/if}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 </section>
 
@@ -189,4 +241,11 @@
   }
   .tabs button.sel { color: var(--accent); border-bottom-color: var(--accent); }
   .error { color: var(--urgent); }
+  .badges { display: flex; gap: 6px; flex-wrap: wrap; }
+  .badge { font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+  .badge.red { background: var(--urgent-soft); color: var(--urgent); }
+  .replaced { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+  .replaced li { display: flex; gap: 10px; justify-content: space-between; align-items: center; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--line); }
+  .replaced li > div:first-child { min-width: 0; flex: 1; }
+  .name { overflow-wrap: anywhere; }
 </style>

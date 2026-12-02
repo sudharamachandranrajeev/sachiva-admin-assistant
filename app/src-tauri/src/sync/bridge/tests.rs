@@ -538,7 +538,7 @@ fn a_replaced_change_is_listed_and_restore_makes_it_win_everywhere() {
     assert!(replaced(&a).is_empty(), "a sent first and saw no clash");
 
     // Restore makes it the current version on both devices, as one undo step.
-    b.bridge.restore(&mut b.store.borrow_mut(), &b.sync, &r.table, &r.id, now()).unwrap();
+    assert!(b.bridge.restore(&mut b.store.borrow_mut(), &b.sync, &r.table, &r.id, now()).unwrap());
     assert!(replaced(&b).is_empty());
     settle(&mut [&mut a, &mut b], &server);
     for d in [&a, &b] {

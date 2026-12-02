@@ -404,6 +404,46 @@ export interface SyncStatus {
   pending: number
   /** Records from other devices held back: made by a newer Sachiva. */
   held: number
+  /** Changes replaced on another device, waiting for Restore or Dismiss. */
+  replaced: number
+  /** Booking clashes to settle. */
+  clashes: number
+}
+
+/** A version of a record that a newer change from another device replaced. */
+export interface Replaced {
+  table: string
+  id: string
+  /** "Job", "Waiting reference", … */
+  kind: string
+  title: string
+  /** Made on this device (else on another one). */
+  here: boolean
+  /** When it was replaced. */
+  at: string
+  /** The replaced version was a deletion. */
+  deleted: boolean
+  /** False when only a newer Sachiva can read it. */
+  canRestore: boolean
+}
+
+/** What the clinic fill screen learns when it opens. */
+export interface Pulled {
+  signedIn: boolean
+  lastSync: string | null
+  lastError: string | null
+}
+
+export interface ClashPairing { slotId: string; entryId: string }
+export interface ClashOption { label: string; keep: ClashPairing | null }
+/** Two devices booked the same slot or reference: shown until settled. */
+export interface ClinicClash {
+  id: string
+  kind: 'sharedSlot' | 'sharedEntry' | 'mismatch'
+  title: string
+  slots: string[]
+  bookings: string[]
+  options: ClashOption[]
 }
 
 export interface SyncLinkDone {
@@ -429,6 +469,8 @@ export interface Progress {
   /** [met, of] over the last periods. */
   met: [number, number] | null
   line: string
+  /** A total came out below zero (two devices took away at once); shown as 0. */
+  disagree: boolean
 }
 
 /** An open target or tally with its progress. */
@@ -670,6 +712,14 @@ export const api = {
   syncJoinCheck: () => invoke<SyncStatus>('sync_join_check'),
   syncCancelJoin: () => invoke<null>('sync_cancel_join'),
   syncNow: () => invoke<SyncStatus>('sync_now'),
+  syncReplaced: () => invoke<Replaced[]>('sync_replaced'),
+  /** True when Undo can take it back. */
+  syncRestoreReplaced: (table: string, id: string) => invoke<boolean>('sync_restore_replaced', { table, id }),
+  syncDismissReplaced: (table: string, id: string) => invoke<null>('sync_dismiss_replaced', { table, id }),
+  /** Sync first when signed in; for the clinic fill screen. */
+  syncPull: () => invoke<Pulled>('sync_pull'),
+  clinicClashes: () => invoke<ClinicClash[]>('clinic_clashes'),
+  resolveClinicClash: (clashId: string, keep: ClashPairing | null) => invoke<null>('resolve_clinic_clash', { clashId, keep }),
   syncSignOut: () => invoke<SyncStatus>('sync_sign_out'),
   fridayPrompt: () => invoke<FridayPrompt>('get_friday_prompt'),
   setFridayPrompt: (prompt: FridayPrompt) => invoke<null>('set_friday_prompt', { prompt }),

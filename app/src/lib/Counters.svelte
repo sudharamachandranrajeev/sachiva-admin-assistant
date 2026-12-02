@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { DISAGREE } from './sync'
   import { api, message, type Counter } from './api'
   import { app } from './state.svelte'
 
@@ -72,6 +73,7 @@
             </div>
           {/if}
           <div class="muted small">{p.line}</div>
+          {#if p.disagree}<div class="small disagree" role="status">{DISAGREE}</div>{/if}
           {#if p.met && p.met[1] > 0}
             <div class="muted small">Met in {p.met[0]} of the last {p.met[1]}.</div>
           {/if}
@@ -100,6 +102,7 @@
 {/if}
 
 <style>
+  .disagree { color: var(--warn); font-weight: 600; }
   .counters {
     margin-top: 18px;
   }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ClashCard from './ClashCard.svelte'
   import { flip } from 'svelte/animate'
   import { fade, fly } from 'svelte/transition'
   import CircleAlert from '@lucide/svelte/icons/circle-alert'
@@ -86,6 +87,8 @@
     {d.figures.find((f) => f.label === shown)?.explain}
   </p>
 {/if}
+
+<ClashCard />
 
 {#if alarmProblem}
   <div class="card banner">
