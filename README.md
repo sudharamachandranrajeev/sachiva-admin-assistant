@@ -270,7 +270,7 @@ The confidentiality check runs each time you save, with the same **Mask** and **
 **Appraisal.** The **Appraisal** tab has two parts.
 
 - **Month by month**: each month's totals, milestones, skills and KSF dimensions, and its 3 strongest entries.
-- **Appraisal evidence pack**: pick a date window (the last 12 months unless you change it). The pack groups your entries by KSF dimension and by skill, with totals, STAR stories (confirmed first; others marked "Not yet confirmed") and milestones, each quoting its entry.
+- **Appraisal evidence pack**: pick a date window (the last 12 months unless you change it). The pack groups your entries by KSF dimension and by skill, with totals, STAR stories (confirmed first; others marked "not yet confirmed") and milestones, each quoting its entry.
 
 You can add **My band**, **Band I'm aiming for**, and a note per KSF dimension on what the next band expects. These are your own words. Sachiva comes with no band data. Left empty, they are left out of the pack. Save the pack as **PDF**, **Word (.docx)** or **Markdown**. The confidentiality check runs over the whole pack first and masks what it finds. Sachiva then tells you how many items it masked.
 

@@ -173,7 +173,7 @@ let stories: any[] = [
     competencies: ['prioritising', 'pressure', 'service'], ksf: ['core4', 'g5'], confirmed: false,
     questions: [
       { id: 'missing:task', part: 'task', entryId: null, text: 'What were you asked to do, or what needed to happen?' },
-      { id: `we:${workLog[5].id}`, part: 'action', entryId: workLog[5].id, text: 'This says “we”. What did you do yourself?' },
+      { id: `we:${workLog[5].id}`, part: 'action', entryId: workLog[5].id, text: 'What did you do yourself?' },
     ],
     createdAt: '2026-11-05T10:00:00Z', updatedAt: '2026-11-05T10:00:00Z', revision: 1 },
   { id: '0192f0c4-0000-7000-8000-000000000052', title: 'Training new starters', entryIds: [workLog[6].id],
