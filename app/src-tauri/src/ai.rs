@@ -47,6 +47,7 @@ struct Prepared {
     token: String,
     prompt: Prompt,
     settings: Settings,
+    #[cfg_attr(mobile, allow(dead_code))]
     claude: Option<ClaudeInfo>,
     subject: Subject,
 }
