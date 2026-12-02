@@ -44,6 +44,37 @@ static FRACTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d+)/(\d+)$")
 static RANGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d+)-(\d+)$").expect("range"));
 static CLOCK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\d{1,2}(?::\d{2}|(?:[.:]\d{2})?(?:am|pm))$").expect("clock"));
+/// "14.30": a time only after a word such as "at" or "by".
+static CLOCK_DOT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:[01]?\d|2[0-3])\.[0-5]\d$").expect("clock with a dot"));
+
+/// Words before a number that make it a reference, not an amount: "ref
+/// 12345", "ward 7", "NHS number 943…".
+const ID_WORDS: [&str; 19] = [
+    "ref",
+    "reference",
+    "refs",
+    "id",
+    "number",
+    "nhs",
+    "hcn",
+    "mrn",
+    "crn",
+    "invoice",
+    "ticket",
+    "ext",
+    "extension",
+    "room",
+    "ward",
+    "bed",
+    "account",
+    "badge",
+    "code",
+];
+/// Words before a year: "in 2026", "since 2019".
+const YEAR_WORDS: [&str; 8] = ["in", "since", "during", "from", "until", "till", "of", "year"];
+/// Words before a time: "by 14.30", "from 9.15".
+const TIME_WORDS: [&str; 9] = ["at", "by", "from", "until", "till", "before", "after", "around", "about"];
 
 const ABBREVIATIONS: [&str; 12] = ["dr", "mr", "mrs", "ms", "approx", "appt", "eg", "ie", "etc", "vs", "st", "no"];
 const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -277,12 +308,66 @@ fn digits(s: &str) -> Option<f64> {
     DIGITS.is_match(s).then(|| s.replace(',', "").parse().ok()).flatten()
 }
 
+fn all_digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// A number that names something rather than counts it: a phone, NHS or
+/// H&C number, a postcode, a reference or ID, a time or a year. These are
+/// never quantities. `skip` holds the checker's identifier spans.
+fn not_an_amount(lower: &str, toks: &[Token], i: usize, skip: &[(usize, usize)]) -> bool {
+    let t = &toks[i];
+    let s = t.text.trim_start_matches('£').trim_end_matches('%');
+    if !s.bytes().any(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    if skip.iter().any(|(a, b)| t.start < *b && *a < t.end) {
+        return true;
+    }
+    // Each block of digits: "07700", "02/12", "0161-496" start with a 0;
+    // a run of 6 or more digits is an ID.
+    let money = t.text.starts_with('£');
+    let mut blocks = s.split(['-', '/', '.']).filter(|b| all_digits(b));
+    if !money && blocks.any(|b| (b.len() > 1 && b.starts_with('0')) || b.len() >= 6) {
+        return true;
+    }
+    // Digits in blocks: "943 476 5919", "0161 496 0000".
+    let plain = all_digits(s);
+    let gap = |a: &Token, b: &Token| lower[a.end..b.start].bytes().all(|c| c == b' ');
+    let next_to =
+        |k: Option<usize>| k.and_then(|k| toks.get(k)).is_some_and(|o| all_digits(&o.text) && (gap(o, t) || gap(t, o)));
+    if plain && (next_to(i.checked_sub(1)) || next_to(Some(i + 1))) {
+        return true;
+    }
+    // "#4521"
+    if lower[..t.start].ends_with('#') {
+        return true;
+    }
+    let prev = i.checked_sub(1).map(|p| toks[p].text.as_str());
+    let next = toks.get(i + 1).map(|t| t.text.as_str());
+    if prev.is_some_and(|p| ID_WORDS.contains(&p)) {
+        return true;
+    }
+    if plain
+        && s.len() == 4
+        && s.parse::<u32>().is_ok_and(|y| (1900..=2100).contains(&y))
+        && prev.is_some_and(|p| YEAR_WORDS.contains(&p))
+    {
+        return true;
+    }
+    // "9 am", "14.30 by the clock", "at 14.30"
+    if next.is_some_and(|n| matches!(n, "am" | "pm" | "hrs")) {
+        return true;
+    }
+    CLOCK_DOT.is_match(s) && prev.is_some_and(|p| TIME_WORDS.contains(&p))
+}
+
 /// One number at token `i`, if there is one, and the next token index.
-fn number_at(lex: &Lexicon, toks: &[Token], i: usize) -> Option<(Number, usize)> {
+fn number_at(lex: &Lexicon, lower: &str, toks: &[Token], i: usize, skip: &[(usize, usize)]) -> Option<(Number, usize)> {
     let t = toks[i].text.as_str();
     let prev = i.checked_sub(1).map(|p| toks[p].text.as_str());
     let num = |value, kind, words, last| Number { value, to: None, of: None, all: false, kind, words, first: i, last };
-    if CLOCK.is_match(t) || (prev == Some("at") && digits(t).is_some()) {
+    if CLOCK.is_match(t) || (prev == Some("at") && digits(t).is_some()) || not_an_amount(lower, toks, i, skip) {
         return None;
     }
     if let Some(c) = MONEY.captures(t) {
@@ -378,7 +463,7 @@ fn number_at(lex: &Lexicon, toks: &[Token], i: usize) -> Option<(Number, usize)>
     Some((n, k))
 }
 
-fn numbers(lex: &Lexicon, toks: &[Token]) -> Vec<Number> {
+fn numbers(lex: &Lexicon, lower: &str, toks: &[Token], skip: &[(usize, usize)]) -> Vec<Number> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < toks.len() {
@@ -388,7 +473,7 @@ fn numbers(lex: &Lexicon, toks: &[Token]) -> Vec<Number> {
             while toks.get(j).is_some_and(|t| t.text == "the" || t.text == "of") {
                 j += 1;
             }
-            if let Some((mut n, next)) = toks.get(j).and_then(|_| number_at(lex, toks, j))
+            if let Some((mut n, next)) = toks.get(j).and_then(|_| number_at(lex, lower, toks, j, skip))
                 && n.kind == Kind::Count
             {
                 n.of = Some(n.of.unwrap_or(n.value));
@@ -411,7 +496,7 @@ fn numbers(lex: &Lexicon, toks: &[Token]) -> Vec<Number> {
             i += 1;
             continue;
         }
-        match number_at(lex, toks, i) {
+        match number_at(lex, lower, toks, i, skip) {
             Some((n, next)) => {
                 out.push(n);
                 i = next.max(i + 1);
@@ -457,7 +542,9 @@ fn read_clause(
     if objs.is_empty() {
         objs = objects(lex, lower, from, to, verb);
     }
-    let nums = numbers(lex, &toks);
+    let skip: Vec<(usize, usize)> =
+        crate::checker::identifier_spans(&norm[from..to]).into_iter().map(|(a, b)| (a + from, b + from)).collect();
+    let nums = numbers(lex, lower, &toks, &skip);
 
     // Pair a number with the object just after it.
     let mut paired: Option<(Number, Option<Hit>, Option<String>)> = None;

@@ -100,6 +100,18 @@ pub fn check(text: &str, this_year: i32) -> Vec<Finding> {
     out
 }
 
+/// Byte ranges in `text` that hold a number which is not an amount: health
+/// numbers, phone numbers and postcodes. The work-log reader leaves numbers
+/// inside these out of its counts.
+pub fn identifier_spans(text: &str) -> Vec<(usize, usize)> {
+    HEALTH
+        .find_iter(text)
+        .chain(PHONE.find_iter(text))
+        .chain(POSTCODE.find_iter(text))
+        .map(|m| (m.start(), m.end()))
+        .collect()
+}
+
 impl Kind {
     /// The placeholder that replaces a masked finding.
     pub fn placeholder(self) -> &'static str {

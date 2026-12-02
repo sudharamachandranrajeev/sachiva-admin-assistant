@@ -127,6 +127,56 @@ fn times_dates_and_durations_are_not_counts() {
 }
 
 #[test]
+fn phone_numbers_ids_postcodes_times_and_dates_are_not_counts() {
+    // Phone numbers, health numbers and postcodes.
+    for text in [
+        "Rang 07700 900123 back",
+        "Rang 07700900123 back",
+        "Called +44 28 9012 3456 about the slot",
+        "Called 0161 496 0000 to confirm",
+        "Rang 07700-900123 back",
+        "Updated 943 476 5919 on the system",
+        "Updated 9434765919 on the system",
+        "Sent the letter to BT9 7AB",
+        "Sent the letter to LS1 4AP",
+    ] {
+        assert_eq!(r(text).quantity, None, "{text}: {:#?}", r(text));
+    }
+    // References and IDs.
+    for text in [
+        "Chased ref 12345",
+        "Chased invoice 4521",
+        "Chased PO #4521",
+        "Moved the patient to ward 7",
+        "Logged ticket 88123 with IT",
+        "Closed the case 20261204",
+    ] {
+        assert_eq!(r(text).quantity, None, "{text}: {:#?}", r(text));
+    }
+    // Times and dates.
+    for text in [
+        "Booked the room for 14:30",
+        "Sent the letters by 14.30",
+        "Booked the interpreter for 9 am",
+        "Booked patients on 02/12",
+        "Booked patients on 02/12/2026",
+        "Booked patients on 2026-12-02",
+        "Validated pathways in 2026",
+    ] {
+        assert_eq!(r(text).quantity, None, "{text}: {:#?}", r(text));
+    }
+    // A real count next to an ID is still read.
+    expect("Booked 3 patients, ref 12345678", T::Booking, Some(3.0), Some("patients"));
+    expect("Rang 07700 900123 and booked 2 patients", T::PatientContact, None, None);
+    assert_eq!(r("Rang 07700 900123 and booked 2 patients").more[0].quantity, Some(2.0));
+    expect("Filled 30 cancellation slots in 2026", T::CancellationSlots, Some(30.0), Some("cancellation slots"));
+    expect("Filled 3/4 cancellation slots", T::CancellationSlots, Some(3.0), Some("cancellation slots"));
+    expect("Ordered £150000 of stock", T::Procurement, Some(150000.0), Some("£"));
+    expect("Sent out 1,200 appointment letters", T::Correspondence, Some(1200.0), Some("letters"));
+    expect("Answered 0 complaints", T::Complaints, Some(0.0), Some("complaints"));
+}
+
+#[test]
 fn outcomes_and_polarity() {
     let got = r("Filled 14 of 16 ENT cancellation slots, so no RTT breaches");
     assert_eq!(got.outcome.as_deref(), Some("so no RTT breaches"));
