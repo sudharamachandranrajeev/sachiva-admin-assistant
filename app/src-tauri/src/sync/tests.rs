@@ -17,8 +17,8 @@ fn now() -> Timestamp {
 
 fn signed_in_push(d: &mut Device, server: &Mem, msg: &Message, force: bool) -> Cycle {
     let server = server.clone();
-    push_with(true, &d.store, &d.bridge, &mut d.sync, msg, now(), force, |s| {
-        SyncEngine::new(s, server, DEK, OWNER).run().map(drop)
+    push_with(true, &d.store, &d.bridge, &mut d.sync, msg, now(), force, |s, st| {
+        super::testkit::step(s, server.clone(), st)
     })
     .unwrap()
 }
@@ -46,13 +46,13 @@ fn the_row_goes_out_with_its_id_and_columns() {
 
     // Nothing changed: no new write, nothing sent.
     let later: Timestamp = "2026-11-30T10:00:00Z".parse().unwrap();
-    let again = push_with(true, &sachiva.store, &sachiva.bridge, &mut sachiva.sync, &msg, later, false, |_| {
+    let again = push_with(true, &sachiva.store, &sachiva.bridge, &mut sachiva.sync, &msg, later, false, |_, _| {
         panic!("nothing to send")
     });
     assert_eq!(again.unwrap().pushed, Pushed::Unchanged);
     // Sync now asks the server anyway, and still writes nothing new.
-    let forced = push_with(true, &sachiva.store, &sachiva.bridge, &mut sachiva.sync, &msg, later, true, |s| {
-        SyncEngine::new(s, server.clone(), DEK, OWNER).run().map(drop)
+    let forced = push_with(true, &sachiva.store, &sachiva.bridge, &mut sachiva.sync, &msg, later, true, |s, st| {
+        super::testkit::step(s, server.clone(), st)
     });
     assert_eq!(forced.unwrap().pushed, Pushed::Synced { wrote: false });
     assert_eq!(server.batches(), 1);
@@ -80,7 +80,7 @@ fn nothing_is_written_or_sent_until_signed_in() {
     assert!(!d.store.borrow().sync_enabled().unwrap(), "nothing queues while signed out");
 
     let called = std::cell::Cell::new(false);
-    let r = push_with(false, &d.store, &d.bridge, &mut d.sync, &message(), now(), true, |_| {
+    let r = push_with(false, &d.store, &d.bridge, &mut d.sync, &message(), now(), true, |_, _| {
         called.set(true);
         Ok(())
     });

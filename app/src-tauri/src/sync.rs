@@ -164,6 +164,18 @@ pub enum Pushed {
     /// sent until the user picks Merge or Use the account's data
     /// ([`first_sync_with`]).
     NeedsChoice,
+    /// The account asks for a newer Sachiva (this version): nothing was
+    /// sent, and records that came in are held until this device updates.
+    Outdated(String),
+}
+
+/// One step of asking the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Fetch other devices' changes.
+    Pull,
+    /// Send this device's.
+    Push,
 }
 
 /// What one sync did.
@@ -218,12 +230,18 @@ pub fn push<S: SecretStore>(
     force: bool,
 ) -> Result<Cycle, SyncError> {
     let signed_in = account.signed_in()?;
-    push_with(signed_in, local, bridge, store, msg, now, force, |store| {
-        if let Some(mut engine) = account.engine(store)? {
-            engine.run()?;
+    push_with(signed_in, local, bridge, store, msg, now, force, |store, step| server_step(account, store, step))
+}
+
+/// One step against the account's server.
+fn server_step<S: SecretStore>(account: &mut Account<S>, store: &mut SyncStore, step: Step) -> Result<(), SyncError> {
+    if let Some(mut engine) = account.engine(store)? {
+        match step {
+            Step::Pull => drop(engine.pull()?),
+            Step::Push => drop(engine.push()?),
         }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 /// [`push`] with the sync step given: the server in the app, an in-memory
@@ -231,11 +249,16 @@ pub fn push<S: SecretStore>(
 ///
 /// 1. The store queues with this device's sync id from now on.
 /// 2. Queued records and the work-log row go into `sync.db`.
-/// 3. The server is asked (pull, then push), if there is anything to send
-///    or `force`.
+/// 3. The server is asked, if there is anything to send or `force`: pull,
+///    then raise the account's minimum version if needed
+///    ([`Bridge::claim`]), then push.
 /// 4. Queued records leave the store's queue once the server holds them.
 /// 5. Records other devices sent are written into the store, even when
 ///    step 3 failed part-way (each pulled batch is kept as it arrives).
+///
+/// When the account asks for a newer Sachiva ([`Bridge::outdated`],
+/// before or after the pull), nothing is staged or pushed: it only pulls,
+/// and what comes in is held.
 #[allow(clippy::too_many_arguments)]
 pub fn push_with(
     signed_in: bool,
@@ -245,11 +268,12 @@ pub fn push_with(
     msg: &Message,
     now: Timestamp,
     force: bool,
-    sync: impl FnOnce(&mut SyncStore) -> Result<(), SyncError>,
+    mut sync: impl FnMut(&mut SyncStore, Step) -> Result<(), SyncError>,
 ) -> Result<Cycle, SyncError> {
     if !signed_in {
         return Ok(Cycle::not_signed_in());
     }
+    let outdated = bridge.outdated(store)?.is_some();
     // A device with no records just starts; one with records waits for
     // the user's choice.
     let staged: Option<Staged> = local.local(|s| {
@@ -260,24 +284,39 @@ pub fn push_with(
             }
             s.set_sync_enabled(true).map_err(store_err)?;
         }
+        if outdated {
+            return Ok(Some(Staged::default()));
+        }
         bridge.stage(s, store).map(Some)
     })?;
     let Some(staged) = staged else {
         return Ok(Cycle { pushed: Pushed::NeedsChoice, synced: false, applied: 0, held: 0 });
     };
-    let log = stage(store, msg, now)?;
+    let log = if outdated { Ok(false) } else { stage(store, msg, now)? };
     let wrote = *log.as_ref().unwrap_or(&false);
-    let ask = force || wrote || staged.wrote > 0 || store.pending()? > 0;
-    let result = if ask { sync(store) } else { Ok(()) };
+    let ask = force || (!outdated && (wrote || staged.wrote > 0 || store.pending()? > 0));
+    let result: Result<(), SyncError> = if ask {
+        (|| {
+            sync(store, Step::Pull)?;
+            if bridge.outdated(store)?.is_none() {
+                bridge.claim(store)?;
+                sync(store, Step::Push)?;
+            }
+            Ok(())
+        })()
+    } else {
+        Ok(())
+    };
     if result.is_ok() {
         local.local(|s| Bridge::sent(s, store, &staged))?;
     }
     let applied = local.local(|s| bridge.apply(s, store))?;
     result?;
-    let pushed = match log {
-        Err(found) => Pushed::Held(found.len()),
-        Ok(_) if !ask => Pushed::Unchanged,
-        Ok(wrote) => Pushed::Synced { wrote },
+    let pushed = match (bridge.outdated(store)?, log) {
+        (Some(min), _) => Pushed::Outdated(min),
+        (None, Err(found)) => Pushed::Held(found.len()),
+        (None, Ok(_)) if !ask => Pushed::Unchanged,
+        (None, Ok(wrote)) => Pushed::Synced { wrote },
     };
     Ok(Cycle { pushed, synced: ask, applied: applied.applied, held: applied.held })
 }
@@ -299,7 +338,8 @@ pub enum Start {
 /// 1. Every Sachiva row `sync.db` already holds goes back in the inbox
 ///    (after a restore the cursors are past them), and the server is asked
 ///    for the rest. If that fails nothing here has changed: the question
-///    stays.
+///    stays. It stays too when the account asks for a newer Sachiva
+///    ([`Pushed::Outdated`]): update first.
 /// 2. Merge: the account's records are written here, then every record
 ///    here is queued; one already the same as the account's is not sent
 ///    again, and ids are unique, so nothing doubles.
@@ -315,11 +355,14 @@ pub fn first_sync_with(
     msg: &Message,
     now: Timestamp,
     backup: impl FnOnce() -> Result<(), SyncError>,
-    mut sync: impl FnMut(&mut SyncStore) -> Result<(), SyncError>,
+    mut sync: impl FnMut(&mut SyncStore, Step) -> Result<(), SyncError>,
 ) -> Result<Cycle, SyncError> {
     local.local(|s| s.set_device_id(store.device_id()).map_err(store_err))?;
     bridge.queue_known()?;
-    sync(store)?;
+    sync(store, Step::Pull)?;
+    if let Some(min) = bridge.outdated(store)? {
+        return Ok(Cycle { pushed: Pushed::Outdated(min), synced: true, applied: 0, held: 0 });
+    }
     if start == Start::UseAccount {
         backup()?;
     }
@@ -539,6 +582,9 @@ pub struct SyncView {
     pending: i64,
     /// Records from other devices held back: made by a newer Sachiva.
     held: usize,
+    /// The version the account asks for, when this Sachiva is older: it
+    /// then sends nothing until updated.
+    outdated: Option<String>,
     /// "Changes replaced on another device" waiting for Restore or Dismiss.
     replaced: usize,
     /// Booking clashes to settle.
@@ -563,6 +609,7 @@ fn view(app: &AppHandle, s: &mut SyncInner) -> CommandResult<SyncView> {
         })
         .unwrap_or((0, false));
     let server = session.as_ref().map(|x| x.server.clone());
+    let bridge = open_bridge(app).ok();
     Ok(SyncView {
         signed_in,
         problem: s.last_error.as_deref().map(|e| problem(e, server.as_deref())),
@@ -575,7 +622,8 @@ fn view(app: &AppHandle, s: &mut SyncInner) -> CommandResult<SyncView> {
         // Staged changes stay in the store's queue until the server holds
         // them, so the larger count is the one still waiting.
         pending: queued.max(store.pending().unwrap_or(0)),
-        held: open_bridge(app).and_then(|b| b.held().map_err(err)).map(|h| h.len()).unwrap_or(0),
+        held: bridge.as_ref().and_then(|b| b.held().ok()).map_or(0, |h| h.len()),
+        outdated: bridge.as_ref().and_then(|b| b.outdated(&store).ok().flatten()),
         replaced: replaced_list(app).map(|r| r.len()).unwrap_or(0),
         clashes: state.with(|s| s.clinic_clashes()).map(|c| c.len()).unwrap_or(0),
         needs_choice: signed_in && needs_choice,
@@ -1133,12 +1181,10 @@ pub async fn sync_first(app: AppHandle, start: Start) -> CommandResult<SyncView>
         }
         let _ = bridge::put_device(&mut store, &this_name(app), platform());
         let backup = || state.backup_before_sync().map(drop).map_err(SyncError::Message);
-        let result = first_sync_with(start, state.inner(), &bridge, &mut store, &msg, Timestamp::now(), backup, |st| {
-            if let Some(mut engine) = account.engine(st)? {
-                engine.run()?;
-            }
-            Ok(())
-        });
+        let result =
+            first_sync_with(start, state.inner(), &bridge, &mut store, &msg, Timestamp::now(), backup, |st, step| {
+                server_step(account, st, step)
+            });
         note(app, &store, &mut s, &result);
         drop(s);
         record(app, started, outcome(&result));

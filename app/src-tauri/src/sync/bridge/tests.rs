@@ -95,8 +95,10 @@ fn every_kind_of_record_has_a_table() {
     }
     assert!(t.write.contains(TABLE));
     assert!(t.write.contains(DEVICE_TABLE));
-    assert_eq!(t.write.len(), ENTITIES.len() + 2);
+    assert!(t.write.contains(META_TABLE));
+    assert_eq!(t.write.len(), ENTITIES.len() + 3);
     assert_eq!(entity(DEVICE_TABLE), None, "device names are not store records");
+    assert_eq!(entity(META_TABLE), None, "the account's settings are not store records");
     assert_eq!(entity(TABLE), None);
     assert_eq!(entity("sachiva_inbox"), None);
     assert_eq!(entity("sachiva_history"), None);
@@ -818,4 +820,134 @@ fn a_record_from_a_newer_sachiva_cannot_be_edited_here() {
     assert_eq!(here.title, "Order gloves, size M");
     here.notes = "Mine".into();
     a.store.borrow_mut().save(&here, now()).unwrap();
+}
+
+#[test]
+fn versions_compare_as_numbers() {
+    assert!(older("0.5.0", "0.6.0"));
+    assert!(older("0.9.9", "0.10.0"));
+    assert!(older("0.6.0-beta.1", "0.6.0"), "a pre-release comes first");
+    assert!(older("v0.6.0", "1.0.0"));
+    assert!(!older("0.6.0", "0.6.0"));
+    assert!(!older("0.7.0", "0.6.0"));
+    assert!(!older("garbage", "0.6.0"));
+    assert!(!older("0.5.0", "1.0"), "an unreadable minimum never stops a device");
+    assert_eq!(own_minimum("0.7.2"), FULL_SYNC_SINCE);
+    assert_eq!(own_minimum(FULL_SYNC_SINCE), FULL_SYNC_SINCE);
+    assert_eq!(own_minimum("0.5.0"), "0.5.0", "never more than itself");
+    assert_eq!(own_minimum("0.6.0-beta.2"), "0.6.0-beta.2");
+}
+
+#[test]
+fn the_account_minimum_is_set_once_raised_by_a_newer_app_and_never_lowered() {
+    let server = Mem::default();
+    let mut a = Device::at("0.6.0");
+    assert!(required(&a.sync).unwrap().is_none());
+    a.cycle(&server, true);
+    assert_eq!(required(&a.sync).unwrap().as_deref(), Some("0.6.0"));
+    assert_eq!(a.sync.pending().unwrap(), 0, "sent with the first sync");
+    // Another device sees it and does not write it again.
+    let mut c = Device::at("0.6.3");
+    c.cycle(&server, true);
+    assert_eq!(required(&c.sync).unwrap().as_deref(), Some("0.6.0"));
+    assert_eq!(
+        c.sync.get(META_TABLE, META_ROW).unwrap().unwrap().hlc,
+        a.sync.get(META_TABLE, META_ROW).unwrap().unwrap().hlc
+    );
+
+    // A newer app after a format change raises it.
+    let mut b = Device::at("0.8.0").asking("0.8.0");
+    b.cycle(&server, true);
+    assert_eq!(required(&b.sync).unwrap().as_deref(), Some("0.8.0"));
+    // The older devices learn it and never lower it.
+    assert_eq!(a.cycle(&server, true).pushed, Pushed::Outdated("0.8.0".into()));
+    assert!(a.bridge.outdated(&a.sync).unwrap().is_some());
+    let mut d = Device::at("0.9.0");
+    d.cycle(&server, true);
+    assert_eq!(required(&d.sync).unwrap().as_deref(), Some("0.8.0"));
+    assert_eq!(d.sync.pending().unwrap(), 0);
+    b.cycle(&server, true);
+    assert_eq!(required(&b.sync).unwrap().as_deref(), Some("0.8.0"));
+
+    // Two devices writing at once: the lower one may win the row, but the
+    // higher one writes it again on its next sync.
+    let mut low = SyncStore::memory(tables()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    low.put(META_TABLE, META_ROW, raw(json!({COLUMN_MIN_APP: "0.6.0", "v": 1}))).unwrap();
+    SyncEngine::new(&mut low, server.clone(), DEK, OWNER).run().unwrap();
+    b.cycle(&server, true);
+    assert_eq!(required(&b.sync).unwrap().as_deref(), Some("0.8.0"));
+    d.cycle(&server, true);
+    assert_eq!(required(&d.sync).unwrap().as_deref(), Some("0.8.0"));
+}
+
+#[test]
+fn an_outdated_device_stops_sending_holds_what_comes_in_and_catches_up_after_updating() {
+    let server = Mem::default();
+    let mut old = Device::at("0.6.0");
+    old.cycle(&server, true);
+    let before = Task::new("Order gloves", now());
+    old.store.borrow_mut().save(&before, now()).unwrap();
+    old.cycle(&server, false);
+    let mut new = Device::at("0.7.0").asking("0.7.0");
+    new.cycle(&server, true);
+    assert!(new.store.borrow().task(&before.id).is_ok());
+
+    // The old app learns the minimum on its next sync.
+    let c = old.cycle(&server, true);
+    assert_eq!(c.pushed, Pushed::Outdated("0.7.0".into()));
+    assert!(c.synced, "it still pulls");
+
+    // The newer app writes; the old one edits too.
+    let theirs = Task::new("Scan letters", now());
+    new.store.borrow_mut().save(&theirs, now()).unwrap();
+    new.cycle(&server, false);
+    let mine = Task::new("Book interpreter", now());
+    old.store.borrow_mut().save(&mine, now()).unwrap();
+    let batches = server.batches();
+    let c = old.cycle(&server, true);
+    assert_eq!(c.pushed, Pushed::Outdated("0.7.0".into()));
+    assert_eq!((c.applied, c.held), (0, 1));
+    assert_eq!(server.batches(), batches, "nothing was sent");
+    assert!(old.store.borrow().task(&theirs.id).is_err(), "held, not applied");
+    assert!(old.bridge.held().unwrap().iter().all(|h| h.reason == "outdated"));
+    assert_eq!(old.store.borrow().queued().unwrap(), 1, "its own change waits here");
+    // Without force it does not even ask: there is nothing it may send.
+    assert!(!old.cycle(&server, false).synced);
+
+    // After updating, the held record applies and its own change goes out.
+    let mut old = old.restart("0.7.0", FORMAT);
+    let c = old.cycle(&server, false);
+    assert!(matches!(c.pushed, Pushed::Synced { .. }), "{c:?}");
+    assert_eq!(c.applied, 1);
+    assert!(old.bridge.held().unwrap().is_empty());
+    assert_eq!(old.store.borrow().task(&theirs.id).unwrap().title, "Scan letters");
+    new.cycle(&server, true);
+    assert_eq!(new.store.borrow().task(&mine.id).unwrap().title, "Book interpreter");
+    assert_eq!(new.records(), old.records());
+}
+
+#[test]
+fn an_outdated_device_with_records_is_not_asked_to_merge_until_it_updates() {
+    let server = Mem::default();
+    let mut new = Device::at("0.7.0").asking("0.7.0");
+    new.cycle(&server, true);
+    new.store.borrow_mut().save(&Task::new("Scan letters", now()), now()).unwrap();
+    new.cycle(&server, false);
+    let mut old = Device::at("0.6.0");
+    let mine = Task::new("Order gloves", now());
+    old.store.borrow_mut().save(&mine, now()).unwrap();
+    let batches = server.batches();
+    let c = old.first(&server, crate::sync::Start::UseAccount);
+    assert_eq!(c.pushed, Pushed::Outdated("0.7.0".into()));
+    assert_eq!(server.batches(), batches);
+    assert!(!old.store.borrow().sync_enabled().unwrap(), "the question stays");
+    assert_eq!(old.store.borrow().tasks().unwrap().len(), 1, "nothing here was cleared");
+    assert!(!old.dir.path().join("backup.db").exists(), "nor backed up");
+
+    let mut old = old.restart("0.7.0", FORMAT);
+    old.first(&server, crate::sync::Start::Merge);
+    new.cycle(&server, true);
+    assert_eq!(new.records(), old.records());
+    assert_eq!(new.store.borrow().tasks().unwrap().len(), 2);
 }

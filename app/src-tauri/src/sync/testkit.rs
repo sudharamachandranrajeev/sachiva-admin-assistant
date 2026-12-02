@@ -15,7 +15,7 @@ use sachiva_core::store::sync::RowData;
 use sachiva_core::store::{Store, open_keyed};
 
 use super::bridge::{Bridge, FORMAT};
-use super::{Cycle, Local, Start, first_sync_with, push_with};
+use super::{Cycle, Local, Start, Step, first_sync_with, push_with};
 
 pub const DEK: [u8; 32] = [7; 32];
 pub const OWNER: &str = "owner-test";
@@ -79,7 +79,17 @@ impl Remote for Mem {
 }
 
 /// A server that is down.
+#[derive(Clone)]
 pub struct Down;
+
+/// One step against `server`, as the app runs it.
+pub fn step(store: &mut SyncStore, server: impl Remote, step: Step) -> Result<(), SyncError> {
+    let mut engine = SyncEngine::new(store, server, DEK, OWNER);
+    match step {
+        Step::Pull => engine.pull().map(drop),
+        Step::Push => engine.push().map(drop),
+    }
+}
 
 impl Remote for Down {
     fn push(&mut self, _: &str, _: i64, _: &str) -> Result<bool, SyncError> {
@@ -122,6 +132,18 @@ impl Device {
         Device::open(tempfile::tempdir().unwrap(), super::tables(), VERSION, FORMAT)
     }
 
+    /// A device running Sachiva `version` (an older or newer app).
+    pub fn at(version: &str) -> Device {
+        Device::open(tempfile::tempdir().unwrap(), super::tables(), version, FORMAT)
+    }
+
+    /// The same device, asking the account for `minimum` (a newer app
+    /// after a format change).
+    pub fn asking(self, minimum: &str) -> Device {
+        let Device { dir, store, sync, bridge } = self;
+        Device { dir, store, sync, bridge: bridge.asking(minimum) }
+    }
+
     fn file(dir: &tempfile::TempDir, name: &str) -> PathBuf {
         dir.path().join(name)
     }
@@ -155,10 +177,10 @@ impl Device {
         self.try_cycle(server.clone(), force).unwrap()
     }
 
-    pub fn try_cycle(&mut self, server: impl Remote, force: bool) -> Result<Cycle, SyncError> {
+    pub fn try_cycle(&mut self, server: impl Remote + Clone, force: bool) -> Result<Cycle, SyncError> {
         let msg = self.store.borrow().work_log_message(&UTC, now()).unwrap();
-        push_with(true, &self.store, &self.bridge, &mut self.sync, &msg, now(), force, |s| {
-            SyncEngine::new(s, server, DEK, OWNER).run().map(drop)
+        push_with(true, &self.store, &self.bridge, &mut self.sync, &msg, now(), force, |s, st| {
+            step(s, server.clone(), st)
         })
     }
 
@@ -181,7 +203,7 @@ impl Device {
                     .export(&backup, sachiva_core::store::Secret::Key(&KEY))
                     .map_err(|e| SyncError::Message(e.to_string()))
             },
-            |s| SyncEngine::new(s, server.clone(), DEK, OWNER).run().map(drop),
+            |s, st| step(s, server.clone(), st),
         )
         .unwrap()
     }

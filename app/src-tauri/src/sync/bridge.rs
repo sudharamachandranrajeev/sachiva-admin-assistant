@@ -44,6 +44,16 @@ pub const PREFIX: &str = "sachiva_";
 /// One row per Sachiva device, id = its sync device id: `{name, kind, v}`,
 /// so every device can name the others. Not a store record.
 pub const DEVICE_TABLE: &str = "sachiva_device";
+/// The account's Sachiva settings, one row each. Not a store record.
+pub const META_TABLE: &str = "sachiva_meta";
+/// The row of [`META_TABLE`] that names the oldest Sachiva that may sync.
+pub const META_ROW: &str = "app";
+/// Its column: a version such as `0.6.0`.
+pub const COLUMN_MIN_APP: &str = "min_app_version";
+/// The first Sachiva that syncs every record: the minimum each device asks
+/// for (or its own version, if that is older, as in a development build).
+/// Raise it only with a row format change that older apps would misread.
+pub const FULL_SYNC_SINCE: &str = "0.6.0";
 
 const COLUMN_JSON: &str = "json";
 const COLUMN_V: &str = "v";
@@ -109,6 +119,7 @@ pub fn tables() -> Tables {
     let mut names: Vec<String> = ENTITIES.iter().map(|(e, _, _)| table(e)).collect();
     names.push(TABLE.to_string());
     names.push(DEVICE_TABLE.to_string());
+    names.push(META_TABLE.to_string());
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
     Tables::new(&[], &refs)
 }
@@ -131,6 +142,9 @@ pub enum Hold {
     Newer(i64),
     /// This Sachiva cannot read it.
     Unreadable,
+    /// The account asks for a newer Sachiva than this one
+    /// ([`Bridge::outdated`]): nothing is applied until it updates.
+    Outdated,
 }
 
 impl Hold {
@@ -138,8 +152,45 @@ impl Hold {
         match self {
             Hold::Newer(_) => "newer",
             Hold::Unreadable => "unreadable",
+            Hold::Outdated => "outdated",
         }
     }
+}
+
+/// A version as (major, minor, patch, release): `0.6.0-beta.1` comes
+/// before `0.6.0`. `None` when it is not three numbers.
+fn version_key(v: &str) -> Option<(u64, u64, u64, bool)> {
+    let v = v.trim().trim_start_matches('v');
+    let v = v.split('+').next().unwrap_or(v);
+    let (core, pre) = match v.split_once('-') {
+        Some((c, _)) => (c, true),
+        None => (v, false),
+    };
+    let mut n = core.split('.').map(|p| p.parse::<u64>().ok());
+    let key = (n.next()??, n.next()??, n.next()??, !pre);
+    n.next().is_none().then_some(key)
+}
+
+/// Whether version `a` comes before `b`. False when either is not a
+/// version: an unreadable minimum never stops a device.
+pub fn older(a: &str, b: &str) -> bool {
+    matches!((version_key(a), version_key(b)), (Some(a), Some(b)) if a < b)
+}
+
+/// The minimum a Sachiva at `version` asks for: [`FULL_SYNC_SINCE`], or its
+/// own version when that is older (a device never asks for more than it
+/// is).
+pub fn own_minimum(version: &str) -> String {
+    if older(version, FULL_SYNC_SINCE) { version.to_string() } else { FULL_SYNC_SINCE.to_string() }
+}
+
+/// The oldest Sachiva the account lets sync, as far as this device knows.
+pub fn required(sync: &SyncStore) -> Result<Option<String>, SyncError> {
+    Ok(sync
+        .get(META_TABLE, META_ROW)?
+        .filter(|r| !r.deleted)
+        .map(|r| r.text(COLUMN_MIN_APP).to_string())
+        .filter(|v| !v.is_empty()))
 }
 
 /// A row from another device, as this Sachiva reads it.
@@ -251,6 +302,8 @@ pub struct Bridge {
     conn: Connection,
     known: i64,
     version: String,
+    /// The minimum this device writes to `sachiva_meta` ([`own_minimum`]).
+    minimum: String,
 }
 
 enum Outcome {
@@ -276,7 +329,41 @@ impl Bridge {
             "INSERT OR IGNORE INTO sachiva_inbox (tbl, id) SELECT tbl, id FROM sachiva_held WHERE app != ?",
             [version],
         )?;
-        Ok(Bridge { conn, known, version: version.to_string() })
+        Ok(Bridge { conn, known, version: version.to_string(), minimum: own_minimum(version) })
+    }
+
+    /// Ask the account for this minimum instead (tests stand in for a
+    /// format change with it). Never above this app's own version.
+    #[cfg(test)]
+    pub fn asking(mut self, minimum: &str) -> Bridge {
+        assert!(!older(&self.version, minimum), "a device never asks for more than it is");
+        self.minimum = minimum.to_string();
+        self
+    }
+
+    /// The version the account asks for, when this Sachiva is older: it
+    /// then sends nothing and holds what comes in.
+    pub fn outdated(&self, sync: &SyncStore) -> Result<Option<String>, SyncError> {
+        Ok(required(sync)?.filter(|min| older(&self.version, min)))
+    }
+
+    /// Raise the account's minimum to this device's, if it is missing or
+    /// lower. Run after pulling, so a higher one from another device is
+    /// seen first; when two devices write at once the higher one writes
+    /// again on its next sync. True when the row was written.
+    pub fn claim(&self, sync: &mut SyncStore) -> Result<bool, SyncError> {
+        if self.outdated(sync)?.is_some() {
+            return Ok(false);
+        }
+        // Never lowered, and one this Sachiva cannot read is left alone.
+        if required(sync)?.is_some_and(|min| !older(&min, &self.minimum)) {
+            return Ok(false);
+        }
+        let mut v = Map::new();
+        v.insert(COLUMN_MIN_APP.into(), json!(self.minimum));
+        v.insert(COLUMN_V.into(), json!(FORMAT));
+        sync.put(META_TABLE, META_ROW, v)?;
+        Ok(true)
     }
 
     /// Put every queued change in `sync.db`. Nothing leaves the store's
@@ -323,10 +410,12 @@ impl Bridge {
             st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?
         };
         let mut done = Applied::default();
+        let outdated = self.outdated(sync)?.is_some();
         // Milestones another device's tombstone took away here.
         let mut gone_milestones = Vec::new();
         for (tbl, id) in items {
             let outcome = match (entity(&tbl), sync.get(&tbl, &id)?) {
+                (Some(_), Some(_)) if outdated => Outcome::Held(Hold::Outdated),
                 (Some(e), Some(row)) => match decode(&row, self.known) {
                     Incoming::Row(r) => write(store, e, &id, Some(&r))?,
                     Incoming::Gone => {
@@ -354,7 +443,7 @@ impl Bridge {
                 Outcome::Held(h) => {
                     let v = match h {
                         Hold::Newer(v) => Some(v),
-                        Hold::Unreadable => None,
+                        Hold::Unreadable | Hold::Outdated => None,
                     };
                     tx.execute(
                         "INSERT INTO sachiva_held (tbl, id, reason, v, app) VALUES (?1, ?2, ?3, ?4, ?5)
