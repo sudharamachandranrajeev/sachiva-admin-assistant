@@ -33,6 +33,7 @@ warns you if something you type looks like a health number, phone number, birth 
 
 - 🎨 **Make it yours** – choose Blue glass, light, dark or system colours; mix raised depth, shadows, glow and accent colours.
 - 🗓️ **Import a calendar** – review events and dated tasks from an .ics file before adding them, with duplicate detection and confidentiality warnings.
+- 📓 **Log done** – write one line about something you finished, such as "Filled 14 of 16 cancelled slots". Sachiva reads it on your device, and you can correct what it read. See [Log done](#log-done).
 - ⏱️ **Focus and time log** – start a timer on a job, stop it when finished, and review recorded sessions on the dashboard. The timer keeps running if the app closes.
 - 📝 **Create from a note** – paste a message, review its suggested title, deadline and priority, then add it. The original note stays with the job; extraction runs offline.
 - 🚦 **Priority and local suggestions** – change priority directly on a job; add levels and arrange them in the order you choose. By default Very high ranks above High and Extremely high above both. Sachiva can suggest a priority from similar jobs you reprioritised locally, for you to review.
@@ -198,6 +199,20 @@ flowchart LR
 - Jobs **waiting on someone** count for less until it is time to chase them.
 - **Reminders** are worked out from the same rules, so the dashboard and your notifications always agree.
 - Every number on the dashboard explains itself: tap it.
+
+### Log done
+
+1. On the **Dashboard**, type what you finished in the **Log done** box. For example: "Booked 6 patients into Thursday's clinic".
+2. Press **Enter**. The entry is saved at once.
+3. Sachiva reads it on this device. It picks out the type of work, how many, the outcome and the skills it shows. No AI is used and nothing is sent anywhere.
+4. Open **Work log** to see your entries, newest first.
+5. If the reading is wrong, press **Fix reading**. Change the type, the number, the day or the skills. Sachiva remembers your fix for the next entry like it.
+
+You can also start a quick capture with `done:`. For example: `done: chased 3 POs`. It goes to the work log, not your jobs.
+
+The confidentiality check runs before each entry is saved. If it finds something that may identify a person, the entry is held. You choose: **Mask and log** swaps it for a placeholder such as `[name]`, **Log as typed** keeps it, or you edit it first.
+
+Entries can be archived and brought back. **Undo** takes back any change, including a fix and what Sachiva learned from it.
 
 ### Targets, waiting lists and reports
 

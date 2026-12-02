@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+- Add **Log done**: one line about finished work from the Dashboard, or `done:` in quick capture. Entries save at once.
+- A rule reader on the device reads each entry: type of work, how many ("14 of 16", number words, ranges, £, %), outcome, time words and the skills it shows. No AI; nothing leaves the device.
+- Add the **Work log** page: entries newest first, a fixable reading, edit text, archive and undo. Fixes are remembered for similar entries.
+- The confidentiality check runs before each entry is saved, with a choice to mask findings as placeholders such as `[name]`.
+- Work-log entries are kept in the encrypted database and its backups, and counted when you inspect a backup.
+
 ## [0.5.0]
 
 - Refreshed the dashboard and navigation with icons, gradients, and fluid transitions across themes.
