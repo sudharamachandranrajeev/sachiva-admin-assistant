@@ -24,6 +24,7 @@ pub mod priority_learning;
 pub mod priority_levels;
 mod records;
 mod work;
+mod worklog;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -74,6 +75,7 @@ pub struct Summary {
     pub clinic_slots: usize,
     pub templates: usize,
     pub focus_sessions: usize,
+    pub work_log_entries: usize,
     /// When a job was last changed, if any.
     pub last_change: Option<Timestamp>,
 }
@@ -136,6 +138,8 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE priority_feedback (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);
      CREATE TABLE priority_config (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);",
     "CREATE TABLE calendar_imports (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);",
+    "CREATE TABLE work_log (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);
+     CREATE TABLE work_log_learning (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);",
 ];
 
 pub struct Store {
@@ -619,6 +623,7 @@ fn summarise(conn: &Connection) -> Result<Summary> {
         clinic_slots: 0,
         templates: 0,
         focus_sessions: 0,
+        work_log_entries: 0,
         last_change: None,
     };
     if schema >= 3 {
@@ -635,6 +640,11 @@ fn summarise(conn: &Connection) -> Result<Summary> {
     if schema >= 5 {
         sum.focus_sessions = conn.query_row("SELECT count(*) FROM focus_sessions", [], |r| r.get(0))?;
         let latest: Option<i64> = conn.query_row("SELECT max(updated_at) FROM focus_sessions", [], |r| r.get(0))?;
+        sum.last_change = sum.last_change.max(latest.map(ts));
+    }
+    if schema >= 8 {
+        sum.work_log_entries = conn.query_row("SELECT count(*) FROM work_log", [], |r| r.get(0))?;
+        let latest: Option<i64> = conn.query_row("SELECT max(updated_at) FROM work_log", [], |r| r.get(0))?;
         sum.last_change = sum.last_change.max(latest.map(ts));
     }
     for row in rows {
