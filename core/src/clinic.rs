@@ -285,6 +285,180 @@ pub fn reminders(
     reminders::between(&task, &p, from, to.min(slot.start), settings, tz)
 }
 
+/// The shape of a booking clash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ClashKind {
+    /// Two or more references booked into one slot.
+    SharedSlot,
+    /// One reference booked into two or more slots.
+    SharedEntry,
+    /// A slot and a reference disagree about one booking.
+    Mismatch,
+}
+
+/// One slot and one reference booked together.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pairing {
+    pub slot_id: String,
+    pub entry_id: String,
+}
+
+/// Bookings that do not agree, usually because two devices booked at once.
+/// Never fixed on its own: the user picks which booking to keep.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Clash {
+    /// The same while the clash is unchanged: its slot and reference ids.
+    pub id: String,
+    pub kind: ClashKind,
+    pub slot_ids: Vec<String>,
+    pub entry_ids: Vec<String>,
+    /// Every booking either side claims, one of which can be kept.
+    pub keep: Vec<Pairing>,
+    /// For each booking, whether the slot says so and whether the reference says so.
+    pub claims: Vec<(Pairing, bool, bool)>,
+    /// Whether "keep neither" is offered: only for a lone mismatch.
+    pub release: bool,
+}
+
+/// Find booking clashes. A booking is a slot that says "filled by this
+/// reference" and a reference that says "booked into this slot"; a clash is
+/// a group of them where the two sides do not agree: two references in one
+/// slot, one reference in two slots, or one side alone. A side that points
+/// at a slot or reference not here (still on its way from another device) is
+/// left out until it arrives.
+pub fn reconcile(slots: &[Slot], entries: &[Entry]) -> Vec<Clash> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let slot_ids: BTreeSet<&str> = slots.iter().map(|s| s.id.as_str()).collect();
+    let entry_ids: BTreeSet<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+    // (slot, entry) -> (slot says so, entry says so)
+    let mut pairs: BTreeMap<Pairing, (bool, bool)> = BTreeMap::new();
+    for s in slots {
+        if let SlotState::Filled { entry_id, .. } = &s.state
+            && entry_ids.contains(entry_id.as_str())
+        {
+            pairs.entry(Pairing { slot_id: s.id.clone(), entry_id: entry_id.clone() }).or_default().0 = true;
+        }
+    }
+    for e in entries {
+        if let EntryState::Booked { slot_id } = &e.state
+            && slot_ids.contains(slot_id.as_str())
+        {
+            pairs.entry(Pairing { slot_id: slot_id.clone(), entry_id: e.id.clone() }).or_default().1 = true;
+        }
+    }
+    // Group the bookings that share a slot or a reference.
+    let mut parent: BTreeMap<String, String> = BTreeMap::new();
+    fn root(parent: &BTreeMap<String, String>, k: &str) -> String {
+        let mut k = k.to_string();
+        while let Some(p) = parent.get(&k).filter(|p| **p != k).cloned() {
+            k = p;
+        }
+        k
+    }
+    for p in pairs.keys() {
+        let (a, b) = (format!("s:{}", p.slot_id), format!("e:{}", p.entry_id));
+        parent.entry(a.clone()).or_insert_with(|| a.clone());
+        parent.entry(b.clone()).or_insert_with(|| b.clone());
+        let (ra, rb) = (root(&parent, &a), root(&parent, &b));
+        if ra != rb {
+            parent.insert(ra, rb);
+        }
+    }
+    let mut groups: BTreeMap<String, Vec<(Pairing, bool, bool)>> = BTreeMap::new();
+    for (p, (by_slot, by_entry)) in &pairs {
+        let r = root(&parent, &format!("s:{}", p.slot_id));
+        groups.entry(r).or_default().push((p.clone(), *by_slot, *by_entry));
+    }
+    let mut out: Vec<Clash> = groups
+        .into_values()
+        .filter(|g| g.iter().any(|(_, s, e)| !(s & e)))
+        .map(|claims| {
+            let slots: BTreeSet<String> = claims.iter().map(|(p, _, _)| p.slot_id.clone()).collect();
+            let entries: BTreeSet<String> = claims.iter().map(|(p, _, _)| p.entry_id.clone()).collect();
+            let twice = |of: &dyn Fn(&Pairing) -> &str| {
+                let mut seen = BTreeSet::new();
+                claims.iter().any(|(p, _, _)| !seen.insert(of(p).to_string()))
+            };
+            let kind = if twice(&|p| &p.slot_id) {
+                ClashKind::SharedSlot
+            } else if twice(&|p| &p.entry_id) {
+                ClashKind::SharedEntry
+            } else {
+                ClashKind::Mismatch
+            };
+            let slot_ids: Vec<String> = slots.into_iter().collect();
+            let entry_ids: Vec<String> = entries.into_iter().collect();
+            let id = format!("{}|{}", slot_ids.join(","), entry_ids.join(","));
+            Clash {
+                id,
+                kind,
+                release: kind == ClashKind::Mismatch,
+                keep: claims.iter().map(|(p, _, _)| p.clone()).collect(),
+                slot_ids,
+                entry_ids,
+                claims,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out
+}
+
+/// What resolving a clash writes: the kept booking (if any) on both sides,
+/// every other slot in it open again and every other reference waiting
+/// again. Slots and references that claim nothing are left as they are.
+/// Returns only what changes.
+pub fn resolve(
+    clash: &Clash,
+    keep: Option<&Pairing>,
+    slots: &[Slot],
+    entries: &[Entry],
+    now: Timestamp,
+) -> Result<(Vec<Slot>, Vec<Entry>), String> {
+    match keep {
+        Some(k) if !clash.keep.contains(k) => return Err("Pick one of the bookings in this clash.".into()),
+        None if !clash.release => return Err("Pick which booking to keep.".into()),
+        _ => {}
+    }
+    let mut changed_slots = Vec::new();
+    for s in slots.iter().filter(|s| clash.slot_ids.contains(&s.id)) {
+        let state = match (keep, &s.state) {
+            (Some(k), SlotState::Filled { entry_id, at }) if k.slot_id == s.id && *entry_id == k.entry_id => {
+                SlotState::Filled { entry_id: entry_id.clone(), at: *at }
+            }
+            (Some(k), _) if k.slot_id == s.id => SlotState::Filled { entry_id: k.entry_id.clone(), at: now },
+            (_, SlotState::Filled { .. }) => SlotState::Open,
+            (_, other) => other.clone(),
+        };
+        if state != s.state {
+            let mut s = s.clone();
+            s.state = state;
+            s.revision += 1;
+            s.updated_at = now;
+            changed_slots.push(s);
+        }
+    }
+    let mut changed_entries = Vec::new();
+    for e in entries.iter().filter(|e| clash.entry_ids.contains(&e.id)) {
+        let state = match (keep, &e.state) {
+            (Some(k), _) if k.entry_id == e.id => EntryState::Booked { slot_id: k.slot_id.clone() },
+            (_, EntryState::Booked { .. }) => EntryState::Waiting,
+            (_, other) => other.clone(),
+        };
+        if state != e.state {
+            let mut e = e.clone();
+            e.state = state;
+            e.revision += 1;
+            e.updated_at = now;
+            changed_entries.push(e);
+        }
+    }
+    Ok((changed_slots, changed_entries))
+}
+
 pub fn validate_note(note: &str) -> Result<(), String> {
     if note.chars().count() > MAX_TITLE {
         Err(format!("Keep call notes under {MAX_TITLE} characters; reference codes only."))
@@ -350,6 +524,113 @@ mod tests {
         e.reference = "Patient Name".into();
         assert!(e.validate().is_err());
     }
+    fn booked(e: &Entry, slot: &Slot) -> Entry {
+        Entry { state: EntryState::Booked { slot_id: slot.id.clone() }, ..e.clone() }
+    }
+    fn filled(s: &Slot, entry: &Entry) -> Slot {
+        Slot { state: SlotState::Filled { entry_id: entry.id.clone(), at: s.created_at }, ..s.clone() }
+    }
+    fn another(e: &Entry, reference: &str) -> Entry {
+        Entry { id: uuid::Uuid::now_v7().to_string(), reference: reference.into(), ..e.clone() }
+    }
+    fn pair(s: &Slot, e: &Entry) -> Pairing {
+        Pairing { slot_id: s.id.clone(), entry_id: e.id.clone() }
+    }
+
+    #[test]
+    fn consistent_bookings_are_not_clashes() {
+        let (e, s) = fixture();
+        let other = another(&e, "REF-B18");
+        let mut lost = s.clone();
+        lost.id = uuid::Uuid::now_v7().to_string();
+        lost.state = SlotState::Lost { at: s.created_at };
+        assert!(reconcile(&[s.clone(), lost.clone()], &[e.clone(), other.clone()]).is_empty(), "nothing booked");
+        assert!(reconcile(&[filled(&s, &e), lost], &[booked(&e, &s), other.clone()]).is_empty(), "both sides agree");
+        // A side pointing at a record still on its way is not a clash yet.
+        assert!(reconcile(&[filled(&s, &another(&e, "REF-C19"))], &[e.clone()]).is_empty());
+        assert!(reconcile(&[], &[booked(&e, &s)]).is_empty());
+    }
+
+    #[test]
+    fn two_references_in_one_slot() {
+        // Device A booked e, device B booked other; B's slot write won.
+        let (e, s) = fixture();
+        let other = another(&e, "REF-B18");
+        let slots = [filled(&s, &other)];
+        let entries = [booked(&e, &s), booked(&other, &s)];
+        let c = reconcile(&slots, &entries);
+        assert_eq!(c.len(), 1);
+        let c = &c[0];
+        assert_eq!(c.kind, ClashKind::SharedSlot);
+        assert_eq!(c.slot_ids, vec![s.id.clone()]);
+        assert_eq!(c.keep.len(), 2);
+        assert!(c.keep.contains(&pair(&s, &e)) && c.keep.contains(&pair(&s, &other)));
+        assert!(!c.release);
+        assert!(c.claims.contains(&(pair(&s, &e), false, true)));
+        assert!(c.claims.contains(&(pair(&s, &other), true, true)));
+        // Keep e: the slot moves to it, the other goes back to waiting.
+        let now = s.created_at + SignedDuration::from_mins(5);
+        let (cs, ce) = resolve(c, Some(&pair(&s, &e)), &slots, &entries, now).unwrap();
+        assert_eq!(cs.len(), 1);
+        assert_eq!(cs[0].state, SlotState::Filled { entry_id: e.id.clone(), at: now });
+        assert_eq!(cs[0].revision, s.revision + 1);
+        assert_eq!(ce.len(), 1, "e is already booked there");
+        assert_eq!(ce[0].id, other.id);
+        assert_eq!(ce[0].state, EntryState::Waiting);
+        assert!(reconcile(&cs, &[entries[0].clone(), ce[0].clone()]).is_empty());
+        // The reverse keeps the slot's time and sends e back.
+        let (cs, ce) = resolve(c, Some(&pair(&s, &other)), &slots, &entries, now).unwrap();
+        assert!(cs.is_empty());
+        assert_eq!((ce[0].id.as_str(), &ce[0].state), (e.id.as_str(), &EntryState::Waiting));
+        assert!(resolve(c, None, &slots, &entries, now).is_err(), "one must be kept");
+        let stranger = Pairing { slot_id: s.id.clone(), entry_id: "x".into() };
+        assert!(resolve(c, Some(&stranger), &slots, &entries, now).is_err());
+    }
+
+    #[test]
+    fn one_reference_in_two_slots() {
+        let (e, s) = fixture();
+        let mut s2 = s.clone();
+        s2.id = uuid::Uuid::now_v7().to_string();
+        s2.start = s.start + SignedDuration::from_hours(1);
+        // Both slots filled with e; e's own write names the second.
+        let slots = [filled(&s, &e), filled(&s2, &e)];
+        let entries = [booked(&e, &s2)];
+        let c = reconcile(&slots, &entries);
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].kind, ClashKind::SharedEntry);
+        assert_eq!(c[0].slot_ids.len(), 2);
+        let now = s.created_at;
+        let (cs, ce) = resolve(&c[0], Some(&pair(&s, &e)), &slots, &entries, now).unwrap();
+        assert_eq!(cs.len(), 1);
+        assert_eq!((cs[0].id.as_str(), &cs[0].state), (s2.id.as_str(), &SlotState::Open));
+        assert_eq!(ce[0].state, EntryState::Booked { slot_id: s.id.clone() });
+        assert!(reconcile(&[slots[0].clone(), cs[0].clone()], &ce).is_empty());
+    }
+
+    #[test]
+    fn one_side_alone_is_a_mismatch() {
+        let (e, s) = fixture();
+        // The reference says booked; the slot was marked lost elsewhere.
+        let lost = Slot { state: SlotState::Lost { at: s.created_at }, ..s.clone() };
+        let c = reconcile(std::slice::from_ref(&lost), &[booked(&e, &s)]);
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].kind, ClashKind::Mismatch);
+        assert!(c[0].release);
+        assert_eq!(c[0].claims, vec![(pair(&s, &e), false, true)]);
+        let (cs, ce) = resolve(&c[0], None, std::slice::from_ref(&lost), &[booked(&e, &s)], s.created_at).unwrap();
+        assert!(cs.is_empty(), "a lost slot stays lost");
+        assert_eq!(ce[0].state, EntryState::Waiting);
+        let (cs, ce) = resolve(&c[0], Some(&pair(&s, &e)), &[lost], &[booked(&e, &s)], s.created_at).unwrap();
+        assert!(matches!(cs[0].state, SlotState::Filled { .. }));
+        assert!(ce.is_empty());
+        // The slot says filled; the reference went back to waiting.
+        let c = reconcile(&[filled(&s, &e)], std::slice::from_ref(&e));
+        assert_eq!(c[0].kind, ClashKind::Mismatch);
+        let (cs, _) = resolve(&c[0], None, &[filled(&s, &e)], std::slice::from_ref(&e), s.created_at).unwrap();
+        assert_eq!(cs[0].state, SlotState::Open);
+    }
+
     #[test]
     fn closed_slots_stop_reminders_and_summary_uses_closed_denominator() {
         let (_, mut slot) = fixture();

@@ -129,6 +129,37 @@ impl Store {
         })
     }
 
+    /// Booking clashes as the records stand now (see [`clinic::reconcile`]).
+    pub fn clinic_clashes(&self) -> Result<Vec<clinic::Clash>> {
+        Ok(clinic::reconcile(&self.clinic_slots()?, &self.clinic_entries()?))
+    }
+
+    /// Settle one booking clash: keep `keep` (or, for a lone mismatch, `None`
+    /// keeps neither). One change, so Undo takes it back, and it syncs.
+    pub fn resolve_clinic_clash(
+        &mut self,
+        clash_id: &str,
+        keep: Option<&clinic::Pairing>,
+        now: Timestamp,
+    ) -> Result<()> {
+        self.change(|tx, group| {
+            let (slots, entries) = (all::<Slot>(tx, "clinic_slot")?, all::<Entry>(tx, "clinic_entry")?);
+            let clash = clinic::reconcile(&slots, &entries)
+                .into_iter()
+                .find(|c| c.id == clash_id)
+                .ok_or_else(|| Error::Invalid("This booking clash has changed. Check it again.".into()))?;
+            let (slots, entries) = clinic::resolve(&clash, keep, &slots, &entries, now).map_err(Error::Invalid)?;
+            let label = "settle booking clash";
+            for e in &entries {
+                put(tx, group, "clinic_entry", &e.id, e, label, now)?;
+            }
+            for s in &slots {
+                put(tx, group, "clinic_slot", &s.id, s, label, now)?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn close_clinic_slot(
         &mut self,
         slot_id: &str,
@@ -277,6 +308,51 @@ mod tests {
         s.undo().unwrap();
         assert!(s.tasks().unwrap().is_empty());
     }
+    #[test]
+    fn settling_a_clash_is_one_undoable_change_that_queues() {
+        let (mut s, e, slot, now) = setup();
+        let other = s
+            .save_clinic_entry(Entry::new(e.list_id.clone(), "REF-B18".into(), "2026-11-06".parse().unwrap(), now), now)
+            .unwrap();
+        s.close_clinic_slot(&slot.id, slot.revision, Some(&e.id), now, &TimeZone::UTC).unwrap();
+        assert!(s.clinic_clashes().unwrap().is_empty());
+        // Another device booked the other reference into the same slot and
+        // its slot write won.
+        let mut theirs = s.clinic_slots().unwrap().remove(0);
+        theirs.state = SlotState::Filled { entry_id: other.id.clone(), at: now };
+        theirs.revision += 1;
+        let mut booked = other.clone();
+        booked.state = EntryState::Booked { slot_id: slot.id.clone() };
+        booked.revision += 1;
+        let row = |j: String| sync::RowData { json: j, updated: now.as_second(), trashed: None };
+        s.apply_remote("clinic_slot", &slot.id, Some(&row(serde_json::to_string(&theirs).unwrap()))).unwrap();
+        s.apply_remote("clinic_entry", &other.id, Some(&row(serde_json::to_string(&booked).unwrap()))).unwrap();
+        let clashes = s.clinic_clashes().unwrap();
+        assert_eq!(clashes.len(), 1);
+        assert_eq!(clashes[0].kind, clinic::ClashKind::SharedSlot);
+        s.set_sync_enabled(true).unwrap();
+        let keep = clinic::Pairing { slot_id: slot.id.clone(), entry_id: e.id.clone() };
+        assert!(s.resolve_clinic_clash("not-this-one", Some(&keep), now).is_err());
+        s.resolve_clinic_clash(&clashes[0].id, Some(&keep), now).unwrap();
+        assert!(s.clinic_clashes().unwrap().is_empty());
+        let entries = s.clinic_entries().unwrap();
+        assert_eq!(entries.iter().find(|x| x.id == other.id).unwrap().state, EntryState::Waiting);
+        assert_eq!(
+            entries.iter().find(|x| x.id == e.id).unwrap().state,
+            EntryState::Booked { slot_id: slot.id.clone() }
+        );
+        let queued: Vec<(String, String)> = s.drain_queue(10).unwrap().into_iter().map(|q| (q.entity, q.id)).collect();
+        assert_eq!(
+            queued,
+            vec![("clinic_entry".to_string(), other.id.clone()), ("clinic_slot".to_string(), slot.id.clone())]
+        );
+        // Undo brings the clash back, as it was.
+        assert_eq!(s.undo().unwrap().unwrap().label, "settle booking clash");
+        assert_eq!(s.clinic_clashes().unwrap(), clashes);
+        // Keeping neither is offered only for a lone mismatch.
+        s.resolve_clinic_clash(&clashes[0].id, None, now).unwrap_err();
+    }
+
     #[test]
     fn encrypted_backup_round_trip_keeps_clinic_state() {
         let (mut s, e, slot, now) = setup();
