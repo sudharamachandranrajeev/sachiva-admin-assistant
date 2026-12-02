@@ -119,6 +119,12 @@ fn synced_setting(key: &str) -> Result<()> {
     }
 }
 
+/// `key IN (…)` for the shared settings, to pick them out of `kv`.
+fn synced_keys() -> String {
+    let keys: Vec<String> = SYNCED_SETTINGS.iter().map(|k| format!("'{k}'")).collect();
+    format!("key IN ({})", keys.join(", "))
+}
+
 /// The row as it is here now, or `None` if it is gone.
 fn read(conn: &Connection, entity: &str, id: &str) -> Result<Option<RowData>> {
     let row = match entity {
@@ -341,12 +347,7 @@ impl Store {
     pub fn enqueue_all(&mut self) -> Result<usize> {
         let tx = self.conn.transaction()?;
         for (entity, table, id) in ENTITIES {
-            let only = if *table == "kv" {
-                let keys: Vec<String> = SYNCED_SETTINGS.iter().map(|k| format!("'{k}'")).collect();
-                format!("key IN ({})", keys.join(", "))
-            } else {
-                "true".to_owned()
-            };
+            let only = if *table == "kv" { synced_keys() } else { "true".to_owned() };
             tx.execute(
                 &format!(
                     "INSERT INTO sync_queue (entity, id) SELECT ?, {id} FROM {table} WHERE {only}
@@ -357,6 +358,38 @@ impl Store {
         }
         tx.commit()?;
         self.queued()
+    }
+
+    /// Whether this device holds any synced record (trashed jobs and shared
+    /// settings count): the first sync then asks Merge or Use the account's
+    /// data. Undo history and device-only settings do not count.
+    pub fn has_synced_records(&self) -> Result<bool> {
+        for (_, table, _) in ENTITIES {
+            let only = if *table == "kv" { synced_keys() } else { "true".to_owned() };
+            let any: bool =
+                self.conn.query_row(&format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE {only})"), [], |r| r.get(0))?;
+            if any {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// "Use the account's data": remove every synced record here (and the
+    /// undo history, which could bring them back), without queueing
+    /// anything, so the account's records can be written in their place.
+    /// Device-only settings stay. Take a backup first.
+    pub fn clear_synced_records(&mut self) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("UPDATE sync_state SET applying = 1", [])?;
+        for (_, table, _) in ENTITIES {
+            let only = if *table == "kv" { synced_keys() } else { "true".to_owned() };
+            tx.execute(&format!("DELETE FROM {table} WHERE {only}"), [])?;
+        }
+        tx.execute_batch("DELETE FROM history; DELETE FROM sync_queue; DELETE FROM sync_held;")?;
+        tx.execute("UPDATE sync_state SET applying = 0", [])?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// How many rows wait to be sent.
@@ -1090,7 +1123,7 @@ mod tests {
         again.id = uuid::Uuid::now_v7().to_string();
         let row = RowData { json: serde_json::to_string(&again).unwrap(), updated: now().as_second(), trashed: None };
         b.apply_remote("focus", &again.id, Some(&row)).unwrap();
-        b.stop_focus(&fa.id, now()).unwrap();
+        assert!(b.stop_focus(&fa.id, now()).is_err(), "only a's device stops a's session");
         b.stop_focus(&fb.id, now()).unwrap();
         // The device id can move to the sync client's, taking sessions along.
         let old = a.device_id().unwrap();
@@ -1193,6 +1226,66 @@ mod tests {
         assert_eq!(r.device_id().unwrap(), s.device_id().unwrap(), "same device until the bridge says otherwise");
         r.save(&Task::new("After restore", now()), now()).unwrap();
         assert_eq!(r.queued().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_new_store_has_no_records_and_clearing_keeps_device_settings() {
+        let mut s = Store::memory().unwrap();
+        assert!(!s.has_synced_records().unwrap(), "a fresh device just syncs");
+        s.set("theme", &"dark").unwrap();
+        s.set("reminders.lastTick", &1).unwrap();
+        assert!(!s.has_synced_records().unwrap(), "device-only settings are not records");
+        s.set("reminders.settings", &crate::reminders::Settings::default()).unwrap();
+        assert!(s.has_synced_records().unwrap(), "a shared setting is");
+        s.set("reminders.settings", &crate::reminders::Settings::default()).unwrap();
+        let t = Task::new("Order gloves", now());
+        s.save(&t, now()).unwrap();
+        s.delete(&t.id, now()).unwrap();
+        let kept = Task::new("Scan letters", now());
+        s.save(&kept, now()).unwrap();
+        s.start_focus(&kept.id, now()).unwrap();
+        s.log_done("Filled 3 of 4 ENT slots", &UTC, now()).unwrap();
+        s.set_held(&[("task".into(), kept.id.clone())]).unwrap();
+        s.set_sync_enabled(true).unwrap();
+        s.save(&Task::new("Queued", now()), now()).unwrap();
+        s.set_sync_enabled(false).unwrap();
+
+        s.clear_synced_records().unwrap();
+        assert!(!s.has_synced_records().unwrap());
+        assert!(s.tasks().unwrap().is_empty() && s.trash().unwrap().is_empty());
+        assert!(s.focus_sessions().unwrap().is_empty());
+        assert!(s.work_log().unwrap().is_empty());
+        let filter = crate::worklog::totals::Filter { text: "slots".into(), ..Default::default() };
+        assert!(s.search_work_log(&filter).unwrap().is_empty(), "search follows");
+        assert!(s.get::<crate::reminders::Settings>("reminders.settings").unwrap().is_none());
+        assert_eq!(s.get::<String>("theme").unwrap().as_deref(), Some("dark"), "device settings stay");
+        assert!(s.undo().unwrap().is_none(), "undo cannot bring them back");
+        assert_eq!(s.queued().unwrap(), 0);
+        // Nothing held any more: the account's version can be written.
+        s.save(&kept, now()).unwrap();
+    }
+
+    #[test]
+    fn a_focus_session_stops_only_on_its_own_device() {
+        let mut s = Store::memory().unwrap();
+        let t = Task::new("Prepare report", now());
+        s.save(&t, now()).unwrap();
+        // Running on another device: it does not block a start here.
+        let theirs = focus::FocusSession {
+            id: "f-other".into(),
+            task_id: t.id.clone(),
+            title: t.title.clone(),
+            started_at: now(),
+            ended_at: None,
+            device: "0ther0device".into(),
+            extra: Default::default(),
+        };
+        let row = RowData { json: serde_json::to_string(&theirs).unwrap(), updated: now().as_second(), trashed: None };
+        s.apply_remote("focus", &theirs.id, Some(&row)).unwrap();
+        let mine = s.start_focus(&t.id, now()).unwrap();
+        assert_eq!(mine.device, s.device_id().unwrap());
+        assert!(matches!(s.stop_focus("f-other", now()), Err(Error::Invalid(m)) if m == focus::ON_ANOTHER_DEVICE));
+        s.stop_focus(&mine.id, now()).unwrap();
     }
 
     fn old_store(version: usize) -> Connection {

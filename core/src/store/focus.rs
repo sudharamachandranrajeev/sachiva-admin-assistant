@@ -18,6 +18,9 @@ pub struct FocusSession {
     pub extra: crate::model::Extra,
 }
 
+/// What stopping a session says when it runs on another device.
+pub const ON_ANOTHER_DEVICE: &str = "This focus session is running on another device. Stop it there.";
+
 impl Store {
     pub fn focus_sessions(&self) -> Result<Vec<FocusSession>> {
         let mut sessions: Vec<FocusSession> = records::all(&self.conn, "focus")?;
@@ -63,6 +66,10 @@ impl Store {
             let mut session: FocusSession = records::load(tx, "focus", id)?;
             if session.ended_at.is_some() {
                 return Err(Error::Invalid("This focus session has already stopped.".into()));
+            }
+            let device: String = tx.query_row("SELECT device FROM sync_state", [], |r| r.get(0))?;
+            if !session.device.is_empty() && session.device != device {
+                return Err(Error::Invalid(ON_ANOTHER_DEVICE.into()));
             }
             if now < session.started_at {
                 return Err(Error::Invalid(
