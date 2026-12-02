@@ -169,13 +169,20 @@ pub enum Pushed {
     Outdated(String),
 }
 
-/// One step of asking the server.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Step {
-    /// Fetch other devices' changes.
-    Pull,
-    /// Send this device's.
-    Push,
+/// Runs between pulling and pushing, on the same connection: `false`
+/// skips the push.
+pub type Between<'a> = &'a mut dyn FnMut(&mut SyncStore) -> Result<bool, SyncError>;
+
+/// Pull, ask `between`, then push (one sign-in for both).
+pub fn pull_then_push<R: brahma_sync::Remote>(
+    engine: &mut brahma_sync::SyncEngine<'_, R>,
+    between: Between,
+) -> Result<(), SyncError> {
+    engine.pull()?;
+    if between(engine.store)? {
+        engine.push()?;
+    }
+    Ok(())
 }
 
 /// What one sync did.
@@ -230,16 +237,17 @@ pub fn push<S: SecretStore>(
     force: bool,
 ) -> Result<Cycle, SyncError> {
     let signed_in = account.signed_in()?;
-    push_with(signed_in, local, bridge, store, msg, now, force, |store, step| server_step(account, store, step))
+    push_with(signed_in, local, bridge, store, msg, now, force, |store, between| server_run(account, store, between))
 }
 
-/// One step against the account's server.
-fn server_step<S: SecretStore>(account: &mut Account<S>, store: &mut SyncStore, step: Step) -> Result<(), SyncError> {
+/// Sync with the account's server.
+fn server_run<S: SecretStore>(
+    account: &mut Account<S>,
+    store: &mut SyncStore,
+    between: Between,
+) -> Result<(), SyncError> {
     if let Some(mut engine) = account.engine(store)? {
-        match step {
-            Step::Pull => drop(engine.pull()?),
-            Step::Push => drop(engine.push()?),
-        }
+        pull_then_push(&mut engine, between)?;
     }
     Ok(())
 }
@@ -268,7 +276,7 @@ pub fn push_with(
     msg: &Message,
     now: Timestamp,
     force: bool,
-    mut sync: impl FnMut(&mut SyncStore, Step) -> Result<(), SyncError>,
+    mut sync: impl FnMut(&mut SyncStore, Between) -> Result<(), SyncError>,
 ) -> Result<Cycle, SyncError> {
     if !signed_in {
         return Ok(Cycle::not_signed_in());
@@ -295,15 +303,14 @@ pub fn push_with(
     let log = if outdated { Ok(false) } else { stage(store, msg, now)? };
     let wrote = *log.as_ref().unwrap_or(&false);
     let ask = force || (!outdated && (wrote || staged.wrote > 0 || store.pending()? > 0));
-    let result: Result<(), SyncError> = if ask {
-        (|| {
-            sync(store, Step::Pull)?;
-            if bridge.outdated(store)?.is_none() {
-                bridge.claim(store)?;
-                sync(store, Step::Push)?;
+    let result = if ask {
+        sync(store, &mut |st| {
+            if bridge.outdated(st)?.is_some() {
+                return Ok(false);
             }
-            Ok(())
-        })()
+            bridge.claim(st)?;
+            Ok(true)
+        })
     } else {
         Ok(())
     };
@@ -355,11 +362,11 @@ pub fn first_sync_with(
     msg: &Message,
     now: Timestamp,
     backup: impl FnOnce() -> Result<(), SyncError>,
-    mut sync: impl FnMut(&mut SyncStore, Step) -> Result<(), SyncError>,
+    mut sync: impl FnMut(&mut SyncStore, Between) -> Result<(), SyncError>,
 ) -> Result<Cycle, SyncError> {
     local.local(|s| s.set_device_id(store.device_id()).map_err(store_err))?;
     bridge.queue_known()?;
-    sync(store, Step::Pull)?;
+    sync(store, &mut |_| Ok(false))?;
     if let Some(min) = bridge.outdated(store)? {
         return Ok(Cycle { pushed: Pushed::Outdated(min), synced: true, applied: 0, held: 0 });
     }
@@ -1181,10 +1188,16 @@ pub async fn sync_first(app: AppHandle, start: Start) -> CommandResult<SyncView>
         }
         let _ = bridge::put_device(&mut store, &this_name(app), platform());
         let backup = || state.backup_before_sync().map(drop).map_err(SyncError::Message);
-        let result =
-            first_sync_with(start, state.inner(), &bridge, &mut store, &msg, Timestamp::now(), backup, |st, step| {
-                server_step(account, st, step)
-            });
+        let result = first_sync_with(
+            start,
+            state.inner(),
+            &bridge,
+            &mut store,
+            &msg,
+            Timestamp::now(),
+            backup,
+            |st, between| server_run(account, st, between),
+        );
         note(app, &store, &mut s, &result);
         drop(s);
         record(app, started, outcome(&result));

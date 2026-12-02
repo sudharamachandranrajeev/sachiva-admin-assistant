@@ -15,7 +15,7 @@ use sachiva_core::store::sync::RowData;
 use sachiva_core::store::{Store, open_keyed};
 
 use super::bridge::{Bridge, FORMAT};
-use super::{Cycle, Local, Start, Step, first_sync_with, push_with};
+use super::{Between, Cycle, Local, Start, first_sync_with, pull_then_push, push_with};
 
 pub const DEK: [u8; 32] = [7; 32];
 pub const OWNER: &str = "owner-test";
@@ -82,13 +82,9 @@ impl Remote for Mem {
 #[derive(Clone)]
 pub struct Down;
 
-/// One step against `server`, as the app runs it.
-pub fn step(store: &mut SyncStore, server: impl Remote, step: Step) -> Result<(), SyncError> {
-    let mut engine = SyncEngine::new(store, server, DEK, OWNER);
-    match step {
-        Step::Pull => engine.pull().map(drop),
-        Step::Push => engine.push().map(drop),
-    }
+/// Sync with `server`, as the app does.
+pub fn run(store: &mut SyncStore, server: impl Remote, between: Between) -> Result<(), SyncError> {
+    pull_then_push(&mut SyncEngine::new(store, server, DEK, OWNER), between)
 }
 
 impl Remote for Down {
@@ -180,7 +176,7 @@ impl Device {
     pub fn try_cycle(&mut self, server: impl Remote + Clone, force: bool) -> Result<Cycle, SyncError> {
         let msg = self.store.borrow().work_log_message(&UTC, now()).unwrap();
         push_with(true, &self.store, &self.bridge, &mut self.sync, &msg, now(), force, |s, st| {
-            step(s, server.clone(), st)
+            run(s, server.clone(), st)
         })
     }
 
@@ -203,7 +199,7 @@ impl Device {
                     .export(&backup, sachiva_core::store::Secret::Key(&KEY))
                     .map_err(|e| SyncError::Message(e.to_string()))
             },
-            |s, st| step(s, server.clone(), st),
+            |s, st| run(s, server.clone(), st),
         )
         .unwrap()
     }

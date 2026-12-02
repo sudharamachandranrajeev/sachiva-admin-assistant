@@ -18,7 +18,7 @@ fn now() -> Timestamp {
 fn signed_in_push(d: &mut Device, server: &Mem, msg: &Message, force: bool) -> Cycle {
     let server = server.clone();
     push_with(true, &d.store, &d.bridge, &mut d.sync, msg, now(), force, |s, st| {
-        super::testkit::step(s, server.clone(), st)
+        super::testkit::run(s, server.clone(), st)
     })
     .unwrap()
 }
@@ -52,7 +52,7 @@ fn the_row_goes_out_with_its_id_and_columns() {
     assert_eq!(again.unwrap().pushed, Pushed::Unchanged);
     // Sync now asks the server anyway, and still writes nothing new.
     let forced = push_with(true, &sachiva.store, &sachiva.bridge, &mut sachiva.sync, &msg, later, true, |s, st| {
-        super::testkit::step(s, server.clone(), st)
+        super::testkit::run(s, server.clone(), st)
     });
     assert_eq!(forced.unwrap().pushed, Pushed::Synced { wrote: false });
     assert_eq!(server.batches(), 1);
