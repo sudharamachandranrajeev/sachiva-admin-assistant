@@ -29,3 +29,7 @@ runs against a local Brahma server (Node 24+) and is ignored by default:
   Sachiva workspace's wider formatting does not rewrite this crate.
 - `LICENSE` copied from the original workspace root.
 - `README.md` (this file) added.
+- `Account::pairing_finished` and `Account::cancel_pairing` added, the same
+  as brahma_core's `pairingFinished` and `cancelPairing`, so the approving
+  device can tell when the new one is in, and Deny or Cancel withdraws the
+  code at once.

@@ -303,6 +303,23 @@ impl<S: SecretStore> Account<S> {
         Ok(())
     }
 
+    /// Whether the new device took its keys and closed the record (or the
+    /// record is gone some other way: expired or withdrawn).
+    pub fn pairing_finished(&mut self, link: &PairingLink) -> Result<bool, SyncError> {
+        let s = self
+            .session()?
+            .ok_or_else(|| SyncError::Message("Not signed in".into()))?;
+        Ok(self.signed_in_api(&s)?.pairing(&link.id)?.is_none())
+    }
+
+    /// Withdraws `link`; a device waiting on it is told it was declined.
+    pub fn cancel_pairing(&mut self, link: &PairingLink) -> Result<(), SyncError> {
+        let s = self
+            .session()?
+            .ok_or_else(|| SyncError::Message("Not signed in".into()))?;
+        self.signed_in_api(&s)?.close_pairing(&link.id)
+    }
+
     /// On a new device: asks to join through `link`. Show the ticket's code;
     /// it must match the one on the other device.
     pub fn request_join(
