@@ -235,6 +235,20 @@ Search runs inside the encrypted database. Nothing is sent anywhere.
 
 Nothing is added unless you press **Add**. The confidentiality check runs first, as it does for typed entries. Press **Hide** to stop a suggestion for good. **Undo** brings it back. The Dashboard's **Log done** box shows how many suggestions are waiting.
 
+**Achievements.** Open **Work log**, then the **Achievements** tab. Milestones come from your totals, never from streaks:
+
+- 10, 50, 100, 250, 500 and 1,000 of a unit, such as "50 cancellation slots filled";
+- a type of work logged 10, 50 or 100 times with no number;
+- your best month for a unit, once you have 3 months of entries;
+- the first entry of a type of work, the first evidence of a skill, and all 12 skills;
+- a month above your usual range, using the same chart rules as Reports. This needs 15 months of entries.
+
+Each milestone shows the entry that reached it. It is saved when you reach it. Archiving or editing that entry later does not take it away. If you undo the change that reached it, the milestone goes too, because it was part of that change. **Next up** shows the 3 milestones you are closest to, for example "38 of 50 cancellation slots filled". When you reach one, a small note appears. There is no confetti, and nothing moves when reduced motion is on.
+
+**A quiet suggestion.** Once your log is 90 days old, Sachiva may show one line under **Log done**: a skill or KSF dimension with nothing logged in the last 90 days. For example: "You haven't logged anything about training or supporting colleagues since August. Done any lately?" There is only ever one. Tap it to see your entries about it, with the cursor in **Log done**. Press **Dismiss** to hide it for 30 days. **Undo** brings it back.
+
+**Friday reminder (optional).** In **Settings**, under **Work log**, tick **Remind me on Fridays to log what I finished** and pick a time (16:00 unless you change it). It is off until you turn it on. The reminder says how many **Add to log?** suggestions are waiting. Opening Sachiva within 12 hours of it takes you to the Work log. It never adds anything by itself, and there is no email.
+
 ### Targets, waiting lists and reports
 
 **Keep a count**

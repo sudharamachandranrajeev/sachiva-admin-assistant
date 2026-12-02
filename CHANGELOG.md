@@ -13,6 +13,11 @@
 - **Add to log?** suggests entries from jobs marked done, filled clinic slots, deliveries and orders received, and focus time. Nothing is added without a tap. Hidden suggestions stay hidden. The Dashboard shows how many are waiting.
 - The reader treats "but" as a new clause, and a bare number shares the unit of a related clause ("Filled 4 and booked 6 cancellation slots").
 - Database migration 9 adds the search index and the list of hidden suggestions. Existing entries are indexed when you update.
+- Work log **Achievements** tab: milestones from totals (10 to 1,000 of a unit, 10/50/100 times, best month after 3 months, first type, first skill, all 12 skills, and a month above the upper process limit once there are 15 months). Each shows the entry that reached it. Milestones are never taken away; undoing the change that reached one takes it back with that change.
+- **Next up** shows the 3 nearest milestones as progress. A small note appears when one is reached, with no motion when reduced motion is on.
+- One quiet suggestion at most: a skill or KSF dimension with nothing logged in 90 days (once the log is 90 days old). Tap to filter the log and focus Log done; Dismiss hides it for 30 days.
+- Optional Friday reminder to log what you finished, off by default, with a time setting (16:00). Desktop and Android. It mentions waiting Add to log? suggestions, and opening Sachiva soon after goes to the Work log. No email.
+- Database migration 10 adds saved milestones and snoozed suggestions. Milestones already reached by older entries are saved, crediting those entries, at your next log change.
 
 ## [0.5.0]
 
