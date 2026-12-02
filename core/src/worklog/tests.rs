@@ -194,6 +194,34 @@ fn several_things_in_one_entry() {
 }
 
 #[test]
+fn a_bare_number_shares_the_unit_of_the_same_kind_of_work() {
+    let got = r("Filled 4 and booked 6 cancellation slots");
+    assert_eq!((got.activity, got.quantity), (T::CancellationSlots, Some(4.0)));
+    assert_eq!(got.unit.as_deref(), Some("cancellation slots"), "{got:#?}");
+    assert_eq!(got.key, "fill|cancellation slots");
+    assert_eq!(got.more[0].unit.as_deref(), Some("cancellation slots"));
+    let got = r("Booked 6 and rebooked 4 patients");
+    assert_eq!(got.unit.as_deref(), Some("patients"));
+    // Different work: the unit is not shared.
+    let got = r("Booked 6 and chased 2 POs");
+    assert_eq!((got.quantity, got.unit.as_deref()), (Some(6.0), None));
+    assert_eq!(got.more[0].unit.as_deref(), Some("purchase orders"));
+    // A clause with its own unit keeps it.
+    assert_eq!(r("Booked 6 patients and chased 2 POs").unit.as_deref(), Some("patients"));
+    assert_eq!(r("Chased 2 POs and booked 6").more[0].unit, None, "nothing after the last clause");
+}
+
+#[test]
+fn but_starts_a_new_clause() {
+    let got = r("Couldn't book 3 patients but chased 2 POs");
+    assert!(got.negated);
+    assert_eq!(got.more.len(), 1);
+    let chased = &got.more[0];
+    assert_eq!((chased.activity, chased.quantity, chased.negated), (T::Chasing, Some(2.0), false));
+    assert!(r("Booked 6 patients but no problems").more.is_empty(), "no verb after 'but', no new clause");
+}
+
+#[test]
 fn scope_competencies_and_ksf() {
     let got = r("Organised the away day for the whole directorate");
     assert_eq!(got.scope_level, Some(ScopeLevel::Service));

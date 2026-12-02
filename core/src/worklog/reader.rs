@@ -32,7 +32,8 @@ static WORD: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"£?[\p{L}\p{N}]+(?:['.,:/\-][\p{L}\p{N}]+)*%?").expect("word pattern"));
 static SENTENCE_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[.!?]+(?:\s+|$)|\n+").expect("sentence"));
 static CLAUSE_BREAK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r";\s*|,\s+(?:and then\s+|and\s+|then\s+)?|\s+(?:and then|then|and|plus|as well as)\s+").expect("clause")
+    Regex::new(r";\s*|,\s+(?:and then\s+|and\s+|then\s+|but\s+)?|\s+(?:and then|then|and|plus|as well as|but)\s+")
+        .expect("clause")
 });
 static DIGITS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$").expect("digits"));
@@ -440,6 +441,7 @@ fn read_clause(
     lower: &str,
     (from, to): (usize, usize),
     verb: Option<Hit>,
+    next: Option<&Reading>,
     learned: &HashMap<String, Learned>,
 ) -> Reading {
     let mut r = Reading::default();
@@ -545,6 +547,20 @@ fn read_clause(
         (None, Some(o)) => o,
         (None, None) => ActivityType::Other,
     };
+    // "Filled 4 and booked 6 cancellation slots": a bare number shares the
+    // unit of the next clause when that clause is the same kind of work.
+    // "Booked 6 and chased 2 POs" keeps no unit: you do not book POs.
+    let bare = paired.as_ref().is_some_and(|p| p.0.kind == Kind::Count && p.1.is_none() && p.2.is_none());
+    if bare
+        && r.unit.is_none()
+        && r.activity != ActivityType::Other
+        && let Some(n) = next
+        && n.object.is_some()
+        && let Some(unit) = &n.unit
+        && related(lex, r.activity, n.activity)
+    {
+        r.unit = Some(unit.clone());
+    }
     r.verb = vinfo.map(|v| v.base.clone());
     let head = r
         .verb
@@ -597,6 +613,12 @@ fn read_clause(
     }
     r.confidence = if r.learned { c.max(85) } else { c };
     r
+}
+
+/// The same kind of work, or one the other can take on.
+fn related(lex: &Lexicon, a: ActivityType, b: ActivityType) -> bool {
+    let also = |x: ActivityType, y: ActivityType| lex.types.get(&x).is_some_and(|i| i.also.contains(&y));
+    a == b || also(a, b) || also(b, a)
 }
 
 /// Positive, negative or neutral. Outside an outcome, words inside an object
@@ -766,7 +788,7 @@ pub fn read(text: &str, today: Date, learned: &HashMap<String, Learned>) -> Read
                 }
             }
             if fallback.is_none() {
-                fallback = Some(read_clause(lex, &norm, &lower, (s, e), None, learned));
+                fallback = Some(read_clause(lex, &norm, &lower, (s, e), None, None, learned));
             }
             continue;
         };
@@ -799,8 +821,13 @@ pub fn read(text: &str, today: Date, learned: &HashMap<String, Learned>) -> Read
                 }
             }
         }
-        for (i, (a, b, v)) in pieces.into_iter().enumerate() {
-            let mut r = read_clause(lex, &norm, &lower, (a, b), Some(v), learned);
+        // Read from the last clause back, so each can see the one after it.
+        let mut read_back: Vec<Reading> = Vec::with_capacity(pieces.len());
+        for &(a, b, v) in pieces.iter().rev() {
+            let r = read_clause(lex, &norm, &lower, (a, b), Some(v), read_back.last(), learned);
+            read_back.push(r);
+        }
+        for (i, mut r) in read_back.into_iter().rev().enumerate() {
             if main.is_none() && i == 0 {
                 if let Some(c) = cue {
                     let text = tidy(&norm[c..e]);
