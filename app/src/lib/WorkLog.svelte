@@ -3,9 +3,11 @@
   import Pencil from '@lucide/svelte/icons/pencil'
   import Check from '@lucide/svelte/icons/check'
   import Search from '@lucide/svelte/icons/search'
+  import Sparkles from '@lucide/svelte/icons/sparkles'
   import { tick } from 'svelte'
   import { api, message, type Finding, type LogChoice, type LogFilter, type LogGap as Gap, type LogSourceKind, type LogWeek, type WorkLogCatalogue, type WorkLogEntry } from './api'
   import { app } from './state.svelte'
+  import { ai } from './ai.svelte'
   import LogDone, { catalogue } from './LogDone.svelte'
   import LogAchievements from './LogAchievements.svelte'
   import LogAppraisal from './LogAppraisal.svelte'
@@ -109,6 +111,16 @@
     editFindings = []
   }
 
+  // AI help's follow-up questions for one entry. They are only shown: you
+  // answer by editing the entry, which is saved and checked as usual.
+  let asked = $state<{ id: string; questions: string[] } | null>(null)
+  async function askAbout(e: WorkLogEntry) {
+    const out = await ai.ask({ kind: 'askEntry', entryId: e.id })
+    if (out?.kind !== 'questions') return
+    startEdit(e)
+    asked = { id: e.id, questions: out.questions.map((q) => q.text) }
+  }
+
   async function saveEdit(e: WorkLogEntry, choice: LogChoice = 'check') {
     if (!editText.trim() || busy) return
     busy = true
@@ -116,6 +128,7 @@
       const result = await api.editWorkLogText(e.id, e.revision, editText.trim(), choice)
       if (!result.entry) { editFindings = result.findings; return }
       editing = null
+      asked = null
       app.say('Entry updated and read again.', { undo: true })
     } catch (err) {
       app.say(message(err), { error: true })
@@ -214,6 +227,13 @@
           </div>
 
           {#if editing === e.id}
+            {#if asked?.id === e.id}
+              <div class="asked" role="status">
+                <b>Questions from AI help</b>
+                <ul>{#each asked.questions as q, i (i)}<li>{q}</li>{/each}</ul>
+                <p class="muted">Add your answers to the entry in your own words. Only what you type is saved.</p>
+              </div>
+            {/if}
             <textarea bind:value={editText} maxlength="1000" rows="2" aria-label="Entry text" oninput={() => (editFindings = [])}></textarea>
             {#if editFindings.length}
               <div class="check" role="status">
@@ -227,7 +247,7 @@
             {/if}
             <div class="row">
               <button class="btn p" disabled={busy || !editText.trim()} onclick={() => saveEdit(e)}>Save</button>
-              <button class="btn" onclick={() => (editing = null)}>Cancel</button>
+              <button class="btn" onclick={() => { editing = null; asked = null }}>Cancel</button>
             </div>
           {:else}
             <p class="text">{e.text}</p>
@@ -296,6 +316,7 @@
             <div class="row actions">
               <button class="btn" onclick={() => startFix(e)}>Fix reading</button>
               <button class="btn" onclick={() => startEdit(e)}><Pencil size={14} aria-hidden="true" /> Edit text</button>
+              {#if ai.on}<button class="btn" onclick={() => askAbout(e)}><Sparkles size={14} aria-hidden="true" /> Ask me about this</button>{/if}
               <button class="btn" onclick={() => app.act(() => api.archiveWorkLog(e.id, e.revision, !e.archived), e.archived ? 'Entry brought back.' : 'Entry archived.')}
                 ><Archive size={14} aria-hidden="true" /> {e.archived ? 'Bring back' : 'Archive'}</button>
             </div>
@@ -352,6 +373,9 @@
   .entries { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; }
   .entry { padding: 14px 16px; }
   .entry.archived { opacity: 0.7; }
+  .asked { padding: 10px 12px; border-radius: 10px; background: var(--warn-soft); border-left: 4px solid var(--warn); font-size: 14px; }
+  .asked ul { margin: 6px 0; padding-left: 20px; }
+  .asked p { margin: 0; font-size: 12px; }
   .head { display: flex; align-items: center; gap: 8px; font-size: 12px; }
   .day { font-weight: 700; color: var(--accent); }
   .sure { margin-left: auto; }

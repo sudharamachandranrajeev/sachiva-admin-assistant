@@ -2,8 +2,10 @@
   import Copy from '@lucide/svelte/icons/copy'
   import Trash from '@lucide/svelte/icons/trash-2'
   import X from '@lucide/svelte/icons/x'
-  import { api, message, type Located, type LogChoice, type Sentence, type Story, type StoryAnswer, type WorkLogCatalogue, type WorkLogEntry } from './api'
+  import Sparkles from '@lucide/svelte/icons/sparkles'
+  import { api, message, type AiQuestion, type AiSuggestion, type Located, type LogChoice, type Sentence, type Story, type StoryAnswer, type StoryPart, type WorkLogCatalogue, type WorkLogEntry } from './api'
   import { app } from './state.svelte'
+  import { ai } from './ai.svelte'
   import { catalogue } from './LogDone.svelte'
   import CheckHeld from './CheckHeld.svelte'
   import { STORY_PARTS, dayLabel, sourceLabel, storyText, toggle } from './workLog'
@@ -50,16 +52,19 @@
   const ksfName = (id: string) => names?.ksf.find((k) => k.id === id)?.label ?? id
   const entryText = (id: string | null) => (id ? entries.get(id)?.text : undefined)
 
-  async function save(choice: LogChoice = 'check') {
-    if (!draft || busy) return
+  async function save(choice: LogChoice = 'check'): Promise<boolean> {
+    if (!draft || busy) return false
     busy = true
     try {
       const out = await api.saveWorkLogStory($state.snapshot(draft) as Story, choice)
-      if (!out.value) { findings = out.findings; return }
+      if (!out.value) { findings = out.findings; return false }
       findings = []
+      pending = null
       app.say(out.value.confirmed && !open?.confirmed ? 'Story confirmed.' : 'Story saved.', { undo: true })
+      return true
     } catch (e) {
       app.say(message(e), { error: true })
+      return false
     } finally {
       busy = false
     }
@@ -70,7 +75,7 @@
     busy = true
     try {
       const out = await api.answerWorkLogStory(open.id, open.revision, question, a, choice)
-      if (!out.value) { findings = out.findings; pending = { question, a }; return }
+      if (!out.value) { findings = out.findings; pending = { kind: 'answer', question, a }; return }
       findings = []
       pending = null
       app.say('Answer added. Read it through, then confirm the story.', { undo: true })
@@ -80,11 +85,78 @@
       busy = false
     }
   }
-  // An answer the checker held back, to retry with Mask or Keep.
-  let pending = $state<{ question: string; a: StoryAnswer } | null>(null)
+  // An answer or polished part the checker held back, to retry with Mask
+  // or Keep. Otherwise a held save is retried.
+  let pending = $state<{ kind: 'answer'; question: string; a: StoryAnswer } | { kind: 'polish'; part: StoryPart } | null>(null)
   function retry(choice: LogChoice) {
-    if (pending) answer(pending.question, pending.a, choice)
+    if (pending?.kind === 'answer') answer(pending.question, pending.a, choice)
+    else if (pending?.kind === 'polish') usePolish(pending.part, choice)
     else save(choice)
+  }
+
+  // AI help (only when turned on). Polish: a reworded copy shown beside
+  // the original, part by part; nothing changes until you use a part.
+  let polish = $state<{ storyId: string; revision: number; suggestion: AiSuggestion; left: StoryPart[] } | null>(null)
+  const partLabel = (p: StoryPart) => STORY_PARTS.find((x) => x.id === p)?.label ?? p
+
+  async function startPolish(s: Story) {
+    const out = await ai.ask({ kind: 'polishStory', storyId: s.id })
+    if (out?.kind !== 'polish') return
+    polish = { storyId: out.storyId, revision: out.revision, suggestion: out.suggestion, left: [...out.suggestion.parts] }
+    if (!out.suggestion.parts.length) app.say('AI help suggested no changes that passed the checks.')
+  }
+
+  function dropPart(part: StoryPart) {
+    if (!polish) return
+    polish.left = polish.left.filter((p) => p !== part)
+    if (!polish.left.length) polish = null
+  }
+
+  async function usePolish(part: StoryPart, choice: LogChoice = 'check') {
+    if (!polish || busy) return
+    busy = true
+    try {
+      const out = await api.acceptWorkLogPolish(polish.storyId, polish.revision, part, $state.snapshot(polish.suggestion.story[part]) as Sentence[], choice)
+      if (!out.value) { findings = out.findings; pending = { kind: 'polish', part }; return }
+      findings = []
+      pending = null
+      polish.revision = out.value.revision
+      dropPart(part)
+      app.say(`${partLabel(part)} reworded. Read it through, then confirm the story.`, { undo: true })
+    } catch (e) {
+      app.say(message(e), { error: true })
+    } finally {
+      busy = false
+    }
+  }
+
+  // Ask me about this: up to three questions. Your answer is added to the
+  // part as your own sentence and saved and checked like any edit.
+  let asked = $state<{ storyId: string; questions: AiQuestion[] } | null>(null)
+  let askedAnswers = $state<Record<number, string>>({})
+
+  async function startAsk(s: Story) {
+    const out = await ai.ask({ kind: 'askStory', storyId: s.id })
+    if (out?.kind !== 'questions' || !out.storyId) return
+    asked = { storyId: out.storyId, questions: out.questions }
+    askedAnswers = {}
+  }
+
+  async function addAsked(i: number) {
+    const q = asked?.questions[i]
+    const text = askedAnswers[i]?.trim()
+    if (!draft || !q?.part || !text) return
+    draft[q.part] = [...draft[q.part], { text, entryId: null, from: 'you', we: false }]
+    if (await save()) dismissAsked(i)
+  }
+
+  function dismissAsked(i: number) {
+    if (!asked) return
+    asked.questions = asked.questions.filter((_, j) => j !== i)
+    const next: Record<number, string> = {}
+    for (const [k, v] of Object.entries(askedAnswers)) if (+k !== i) next[+k > i ? +k - 1 : +k] = v
+    askedAnswers = next
+    if (!asked.questions.length) asked = null
   }
 
   function remove(s: Story) {
@@ -156,6 +228,60 @@
               </section>
             {/if}
 
+            {#if ai.on && asked?.storyId === s.id}
+              <section class="questions ai" aria-label="Questions from AI help">
+                <h3>Questions from AI help</h3>
+                <p class="muted hint">Answer in your own words. Only what you type is saved, and it is checked like any edit.</p>
+                {#if dirty}<p class="muted hint">Save your edits first, then answer.</p>{/if}
+                {#each asked.questions as q, i (q.text)}
+                  <div class="q">
+                    <label for="aq-{i}">{q.text}</label>
+                    <textarea id="aq-{i}" rows="2" maxlength="1000" bind:value={askedAnswers[i]} placeholder="In your own words"></textarea>
+                    <div class="row">
+                      <button class="btn p" disabled={busy || dirty || !askedAnswers[i]?.trim()} onclick={() => addAsked(i)}>Add to {q.part ? partLabel(q.part) : 'story'}</button>
+                      <button class="btn" onclick={() => dismissAsked(i)}>Skip</button>
+                    </div>
+                  </div>
+                {/each}
+              </section>
+            {/if}
+
+            {#if ai.on && polish?.storyId === s.id}
+              <section class="polish" aria-label="Suggested wording from AI help">
+                <h3>Suggested wording from AI help</h3>
+                <p class="muted hint">
+                  Same facts, plainer words. Each sentence still points at your entry. Nothing changes until you use a part,
+                  and Undo puts your words back.
+                </p>
+                {#each polish.left as part (part)}
+                  <div class="compare">
+                    <b>{partLabel(part)}</b>
+                    <div class="cols">
+                      <div>
+                        <span class="muted hint">Now</span>
+                        {#each draft[part] as x, i (i)}<p>{x.text}</p>{:else}<p class="muted">Nothing yet.</p>{/each}
+                      </div>
+                      <div>
+                        <span class="muted hint">Suggested</span>
+                        {#each polish.suggestion.story[part] as x, i (i)}<p>{x.text} <span class="muted src">{sourceLabel(x, entries)}</span></p>{/each}
+                      </div>
+                    </div>
+                    <div class="row">
+                      <button class="btn p" disabled={busy || dirty} onclick={() => usePolish(part)}>Use this wording</button>
+                      <button class="btn" onclick={() => dropPart(part)}>Keep mine</button>
+                    </div>
+                  </div>
+                {/each}
+                {#if polish.suggestion.dropped.length}
+                  <details>
+                    <summary class="hint">{polish.suggestion.dropped.length} suggested {polish.suggestion.dropped.length === 1 ? 'sentence was' : 'sentences were'} left out</summary>
+                    <ul class="dropped">{#each polish.suggestion.dropped as d, i (i)}<li>“{d.text}”: {d.why}</li>{/each}</ul>
+                  </details>
+                {/if}
+                <button class="link" onclick={() => (polish = null)}>Discard the suggestion</button>
+              </section>
+            {/if}
+
             {#each STORY_PARTS as p (p.id)}
               <section class="part" aria-label={p.label}>
                 <h3>{p.label}</h3>
@@ -204,6 +330,10 @@
 
             <div class="row actions">
               <button class="btn p" disabled={busy || !dirty} onclick={() => save()}>Save</button>
+              {#if ai.on}
+                <button class="btn" disabled={busy || dirty} title={dirty ? 'Save your edits first' : undefined} onclick={() => startPolish(s)}><Sparkles size={14} aria-hidden="true" /> Polish this story</button>
+                <button class="btn" disabled={busy || dirty} title={dirty ? 'Save your edits first' : undefined} onclick={() => startAsk(s)}><Sparkles size={14} aria-hidden="true" /> Ask me about this</button>
+              {/if}
               <button class="btn" onclick={() => copy(s)}><Copy size={14} aria-hidden="true" /> Copy as text</button>
               <button class="btn danger" onclick={() => remove(s)}><Trash size={14} aria-hidden="true" /> Delete</button>
             </div>
@@ -248,6 +378,14 @@
   .questions { padding: 10px 12px; border-radius: 10px; background: var(--warn-soft); border-left: 4px solid var(--warn); }
   .q { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; font-size: 14px; }
   .q label { font-weight: 600; }
+  .questions.ai { background: var(--accent-soft); border-left-color: var(--accent); }
+  .polish { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); border-left: 4px solid var(--accent); display: flex; flex-direction: column; gap: 10px; }
+  .compare { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .cols > div { padding: 8px 10px; border-radius: 10px; background: var(--panel2); overflow-wrap: anywhere; }
+  .cols p { margin: 4px 0; }
+  .cols .src { font-size: 11px; display: block; }
+  .dropped { margin: 6px 0 0; padding-left: 20px; font-size: 12px; overflow-wrap: anywhere; }
   .quote { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
   .part { display: flex; flex-direction: column; gap: 8px; }
   .sentence { display: grid; grid-template-columns: 1fr auto; gap: 4px 6px; align-items: start; }
@@ -292,6 +430,7 @@
   .empty { padding: 16px 18px; margin-top: 14px; }
   .error { color: var(--urgent); }
   @media (max-width: 760px) {
+    .cols { grid-template-columns: 1fr; }
     .row .btn { flex: 1 1 auto; justify-content: center; }
   }
 </style>

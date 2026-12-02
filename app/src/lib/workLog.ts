@@ -220,6 +220,7 @@ export function sourceLabel(s: Pick<Sentence, 'entryId' | 'from'>, entries: Map<
   const when = e ? dayLabel(e.day) : null
   if (s.from === 'you') return when ? `Your words, for the entry on ${when}` : 'Your words'
   if (!when) return 'From your work log'
+  if (s.from === 'ai') return `Reworded with AI help, from your entry on ${when}`
   return s.from === 'record' ? `From Sachiva's records, for the entry on ${when}` : `From your entry on ${when}`
 }
 

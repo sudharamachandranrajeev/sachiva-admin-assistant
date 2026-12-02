@@ -203,7 +203,7 @@ export interface Talk {
 }
 export type StoryPart = 'situation' | 'task' | 'action' | 'result'
 /** entry: the entry's words; record: Sachiva's job, list or target for it; you: typed by you. */
-export type SentenceFrom = 'entry' | 'record' | 'you'
+export type SentenceFrom = 'entry' | 'record' | 'you' | 'ai'
 export interface Sentence { text: string; entryId: string | null; from: SentenceFrom; we: boolean }
 /** "missing:result" or "we:<entry id>". Worked out by core, never typed. */
 export interface StoryQuestion { id: string; part: StoryPart; entryId: string | null; text: string }
@@ -224,6 +224,37 @@ export interface Story {
   revision: number
 }
 export type StoryAnswer = { kind: 'text'; text: string } | { kind: 'allMine' }
+/** Optional AI help (desktop only, off by default). */
+export type AiProvider = 'claudeCode' | 'ollama'
+export interface AiSettings { enabled: boolean; provider: AiProvider; ollamaModel: string; ollamaHost: string; timeoutSecs: number }
+/** `available` is false on Android: then nothing of AI help shows. */
+export interface AiHelp { available: boolean; settings: AiSettings }
+export interface AiFound { ready: boolean; message: string; models: string[] }
+export interface AiCheck { claude: AiFound; ollama: AiFound }
+export type AiAction = 'polishStory' | 'askEntry' | 'askStory'
+export type AiRequest =
+  | { kind: 'polishStory'; storyId: string }
+  | { kind: 'askEntry'; entryId: string }
+  | { kind: 'askStory'; storyId: string }
+/** Exactly what will be sent, after the checker's mask. */
+export interface AiPreview {
+  token: string
+  action: AiAction
+  title: string
+  provider: string
+  model: string
+  system: string
+  message: string
+  /** The answer form, when it is sent apart from the instructions. */
+  format: string | null
+}
+export interface AiDropped { text: string; why: string }
+export interface AiSuggestion { story: Story; parts: StoryPart[]; dropped: AiDropped[] }
+export interface AiQuestion { text: string; part: StoryPart | null }
+export type AiOutcome =
+  | { kind: 'polish'; storyId: string; revision: number; suggestion: AiSuggestion }
+  | { kind: 'questions'; entryId: string | null; storyId: string | null; questions: AiQuestion[] }
+export interface AiSent { at: string; action: AiAction; provider: AiProvider; model: string; message: string }
 /** A checker finding and where it is: "title", "action.0", "myBand". */
 export type Located = Finding & { at: string }
 /** Saved (value set) or held back by the checker (findings set). */
@@ -573,6 +604,17 @@ export const api = {
   answerWorkLogStory: (id: string, revision: number, question: string, answer: StoryAnswer, choice: LogChoice = 'check') =>
     invoke<Checked<Story>>('answer_work_log_story', { id, revision, question, answer, choice }),
   deleteWorkLogStory: (id: string, revision: number) => invoke<null>('delete_work_log_story', { id, revision }),
+  aiHelp: () => invoke<AiHelp>('get_ai_help'),
+  setAiHelp: (settings: AiSettings) => invoke<AiSettings>('set_ai_help', { settings }),
+  aiCheck: () => invoke<AiCheck>('ai_check'),
+  aiPrepare: (request: AiRequest) => invoke<AiPreview>('ai_prepare', { request }),
+  aiSend: (token: string) => invoke<AiOutcome>('ai_send', { token }),
+  aiStop: () => invoke<null>('ai_stop'),
+  aiCancel: () => invoke<null>('ai_cancel'),
+  aiSentLog: () => invoke<AiSent[]>('ai_sent_log'),
+  clearAiSentLog: () => invoke<null>('clear_ai_sent_log'),
+  acceptWorkLogPolish: (id: string, revision: number, part: StoryPart, sentences: Sentence[], choice: LogChoice = 'check') =>
+    invoke<Checked<Story>>('accept_work_log_polish', { id, revision, part, sentences, choice }),
   workLogMonths: () => invoke<LogMonth[]>('work_log_months'),
   getWorkLogBands: () => invoke<Bands>('get_work_log_bands'),
   setWorkLogBands: (bands: Bands, choice: LogChoice = 'check') => invoke<Checked<Bands>>('set_work_log_bands', { bands, choice }),

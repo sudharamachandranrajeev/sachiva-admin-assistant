@@ -141,6 +141,7 @@ test('STAR helpers: where a finding is, where a sentence came from, and copy tex
   assert.equal(sourceLabel({ entryId: 'e1', from: 'record' }, entries), `From Sachiva's records, for the entry on ${dl}`)
   assert.equal(sourceLabel({ entryId: 'e1', from: 'you' }, entries), `Your words, for the entry on ${dl}`)
   assert.equal(sourceLabel({ entryId: null, from: 'you' }, entries), 'Your words')
+  assert.equal(sourceLabel({ entryId: 'e1', from: 'ai' }, entries), `Reworded with AI help, from your entry on ${dl}`)
   assert.equal(sourceLabel({ entryId: 'gone', from: 'entry' }, entries), 'From your work log')
   const s = (text) => ({ text, entryId: 'e1', from: 'entry', we: false })
   assert.equal(

@@ -28,6 +28,8 @@
   import Tasks from './lib/Tasks.svelte'
   import ClinicDesk from './lib/ClinicDesk.svelte'
   import WorkLog from './lib/WorkLog.svelte'
+  import AiPreview from './lib/AiPreview.svelte'
+  import { ai } from './lib/ai.svelte'
 
   let now = $state(new Date())
   let alarms = $state<AlarmAccess | null>(null)
@@ -67,6 +69,11 @@
   $effect(() => prefs.apply())
 
   // Check for an update once per run, when the app is open and set up.
+  // AI help settings live in the locked data, so read them once it is open.
+  $effect(() => {
+    if (app.status?.unlocked) void ai.load()
+  })
+
   let checkedUpdates = false
   $effect(() => {
     const st = app.status
@@ -116,7 +123,7 @@
   }
 
   function keys(e: KeyboardEvent) {
-    if (!app.status?.unlocked || app.status.recoveryPending || app.editing || app.capturing || app.importingCalendar || app.managingPriorities || typing(e)) return
+    if (!app.status?.unlocked || app.status.recoveryPending || app.editing || app.capturing || app.importingCalendar || app.managingPriorities || ai.preview || typing(e)) return
     if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
       e.preventDefault()
       app.undo()
@@ -203,6 +210,7 @@
   {#if app.managingPriorities}
     <PriorityManager />
   {/if}
+  {#if ai.preview}<AiPreview />{/if}
 {/if}
 
 {#if app.unlocked}

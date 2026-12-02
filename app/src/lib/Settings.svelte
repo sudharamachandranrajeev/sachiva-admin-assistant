@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { getVersion } from '@tauri-apps/api/app'
-  import { api, message, type AlarmAccess, type FridayPrompt, type Page, type ReminderSettings } from './api'
+  import { api, message, type AiCheck, type AiSent, type AiSettings, type AlarmAccess, type FridayPrompt, type Page, type ReminderSettings } from './api'
+  import { ai } from './ai.svelte'
   import { fullTime } from './workLog'
   import { app, recentErrors } from './state.svelte'
   import { prefs } from './prefs.svelte'
@@ -88,6 +89,54 @@
   async function showKey() {
     try {
       key = await api.recoveryKey()
+    } catch (e) {
+      app.say(message(e), { error: true })
+    }
+  }
+
+  // AI help: desktop only, off by default. Saved as soon as it changes.
+  let found = $state<AiCheck | null>(null)
+  let checking = $state(false)
+  let sent = $state<AiSent[] | null>(null)
+  const actionName: Record<AiSent['action'], string> = { polishStory: 'Polish this story', askEntry: 'Ask me about this (entry)', askStory: 'Ask me about this (story)' }
+
+  async function saveAi(next: AiSettings) {
+    const was = ai.help?.settings.enabled
+    try {
+      const out = await api.setAiHelp(next)
+      if (ai.help) ai.help.settings = out
+      if (out.enabled !== was) app.say(out.enabled ? 'AI help on. Nothing is sent until you press Send in a preview.' : 'AI help off. No AI buttons show now.')
+      if (out.enabled) void checkAi()
+    } catch (e) {
+      app.say(message(e), { error: true })
+    }
+  }
+
+  async function checkAi() {
+    checking = true
+    try {
+      found = await api.aiCheck()
+    } catch (e) {
+      app.say(message(e), { error: true })
+    } finally {
+      checking = false
+    }
+  }
+  $effect(() => { if (ai.on && !found) void checkAi() })
+
+  async function showSent() {
+    try {
+      sent = await api.aiSentLog()
+    } catch (e) {
+      app.say(message(e), { error: true })
+    }
+  }
+
+  async function clearSent() {
+    try {
+      await api.clearAiSentLog()
+      sent = []
+      app.say('What was sent: cleared.')
     } catch (e) {
       app.say(message(e), { error: true })
     }
@@ -195,6 +244,86 @@
     </label>
   {/if}
 </section>
+
+{#if ai.help?.available}
+  {@const a = ai.help.settings}
+  <section class="card">
+    <h2>AI help</h2>
+    <p class="muted">
+      Optional, and off unless you turn it on. When on, Polish this story and Ask me about this appear in the Work log.
+      Each time, you see exactly what will be sent first, with names and numbers masked, and nothing goes until you press
+      Send. Sachiva stores no API keys.
+    </p>
+    <label class="check-row">
+      <input type="checkbox" checked={a.enabled} onchange={(e) => saveAi({ ...a, enabled: e.currentTarget.checked })} />
+      Use AI help
+    </label>
+    {#if a.enabled}
+      <fieldset class="choices">
+        <legend>Which AI</legend>
+        <label class="check-row">
+          <input type="radio" name="ai-provider" checked={a.provider === 'claudeCode'} onchange={() => saveAi({ ...a, provider: 'claudeCode' })} />
+          My Claude Code (claude -p)
+        </label>
+        <span class="hint">Runs the Claude Code already on this computer, signed in as you. Text goes to Anthropic under your own account.</span>
+        <label class="check-row">
+          <input type="radio" name="ai-provider" checked={a.provider === 'ollama'} onchange={() => saveAi({ ...a, provider: 'ollama' })} />
+          Local Ollama
+        </label>
+        <span class="hint">Runs a model on this computer. Nothing leaves it.</span>
+      </fieldset>
+      {#if a.provider === 'ollama'}
+        <div class="grid">
+          <label class="field">
+            Model
+            {#if found?.ollama.models.length}
+              <select value={a.ollamaModel} onchange={(e) => saveAi({ ...a, ollamaModel: e.currentTarget.value })}>
+                <option value="">Choose a model…</option>
+                {#each found.ollama.models as m (m)}<option value={m}>{m}</option>{/each}
+              </select>
+            {:else}
+              <input value={a.ollamaModel} maxlength="100" placeholder="e.g. llama3.2:3b" onchange={(e) => saveAi({ ...a, ollamaModel: e.currentTarget.value.trim() })} />
+            {/if}
+          </label>
+          <label class="field">
+            Address
+            <input value={a.ollamaHost} maxlength="60" onchange={(e) => saveAi({ ...a, ollamaHost: e.currentTarget.value.trim() })} />
+            <span class="hint">Only this computer (127.0.0.1) is allowed.</span>
+          </label>
+        </div>
+      {/if}
+      <label class="field">
+        Give up after (seconds)
+        <input type="number" min="10" max="600" value={a.timeoutSecs} onchange={(e) => saveAi({ ...a, timeoutSecs: num(e.currentTarget.value, 10, 600) })} />
+      </label>
+      <div class="status" role="status">
+        {#if checking}
+          <span class="muted">Checking…</span>
+        {:else if found}
+          {@const f = a.provider === 'ollama' ? found.ollama : found.claude}
+          <span class:error={!f.ready}>{f.message}</span>
+        {/if}
+        <button class="btn" disabled={checking} onclick={checkAi}>Check again</button>
+      </div>
+    {/if}
+    <h3>What was sent</h3>
+    {#if sent === null}
+      <button class="btn" onclick={showSent}>Show what was sent</button>
+    {:else if !sent.length}
+      <p class="muted">Nothing has been sent.</p>
+    {:else}
+      <ul class="sent-log">
+        {#each sent as x, i (i)}
+          <li>
+            <div class="muted hint">{new Date(x.at).toLocaleString()} · {actionName[x.action]} · {x.provider === 'ollama' ? 'Local Ollama' : 'Claude Code'} ({x.model})</div>
+            <pre>{x.message}</pre>
+          </li>
+        {/each}
+      </ul>
+      <button class="btn" onclick={clearSent}>Clear this list</button>
+    {/if}
+  </section>
+{/if}
 
 <section class="card">
   <h2>Look</h2>
@@ -314,6 +443,41 @@
   }
   .error {
     color: var(--urgent);
+  }
+  .choices {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .choices legend {
+    margin-bottom: 6px;
+  }
+  .choices .hint {
+    margin: 0 0 6px 26px;
+  }
+  .sent-log {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 360px;
+    overflow-y: auto;
+  }
+  .sent-log pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    margin: 4px 0 0;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--panel2);
+    border: 1px solid var(--line);
+    font-size: 12px;
   }
   @media (max-width: 760px) {
     .grid {
