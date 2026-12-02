@@ -547,7 +547,7 @@ mod tests {
         assert!(reconcile(&[s.clone(), lost.clone()], &[e.clone(), other.clone()]).is_empty(), "nothing booked");
         assert!(reconcile(&[filled(&s, &e), lost], &[booked(&e, &s), other.clone()]).is_empty(), "both sides agree");
         // A side pointing at a record still on its way is not a clash yet.
-        assert!(reconcile(&[filled(&s, &another(&e, "REF-C19"))], &[e.clone()]).is_empty());
+        assert!(reconcile(&[filled(&s, &another(&e, "REF-C19"))], std::slice::from_ref(&e)).is_empty());
         assert!(reconcile(&[], &[booked(&e, &s)]).is_empty());
     }
 
