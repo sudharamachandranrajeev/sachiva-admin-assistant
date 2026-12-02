@@ -8,8 +8,10 @@
 //! KSF dimensions are Sachiva's own design, not an official NHS list. The
 //! word lists live in `data/*.toml` so they are easy to extend.
 
+pub mod harvest;
 mod lexicon;
 mod reader;
+pub mod totals;
 
 use std::collections::HashMap;
 
@@ -19,7 +21,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::checker::{self, Finding};
 
+pub use harvest::{Offer, Source, SourceKind};
 pub use reader::read;
+pub use totals::{Filter, Period, Tally, Totals, Week};
 
 /// Longest entry text, in characters.
 pub const MAX_TEXT: usize = 1000;
@@ -337,6 +341,10 @@ pub struct Entry {
     pub user_fixed: Vec<Field>,
     #[serde(default)]
     pub archived: bool,
+    /// What Sachiva already knew was finished, when the entry came from an
+    /// "Add to log?" suggestion.
+    #[serde(default)]
+    pub source: Option<Source>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub revision: u32,

@@ -140,6 +140,21 @@ const MIGRATIONS: &[&str] = &[
     "CREATE TABLE calendar_imports (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);",
     "CREATE TABLE work_log (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);
      CREATE TABLE work_log_learning (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);",
+    // Full-text search over work-log entries, kept in step by triggers so every
+    // save, edit, archive and undo updates it too. Hidden "Add to log?" items.
+    "CREATE VIRTUAL TABLE work_log_fts USING fts5(id UNINDEXED, text, tokenize = 'porter unicode61 remove_diacritics 2');
+     INSERT INTO work_log_fts (id, text) SELECT id, json_extract(json, '$.text') FROM work_log;
+     CREATE TRIGGER work_log_fts_insert AFTER INSERT ON work_log BEGIN
+         INSERT INTO work_log_fts (id, text) VALUES (new.id, json_extract(new.json, '$.text'));
+     END;
+     CREATE TRIGGER work_log_fts_update AFTER UPDATE ON work_log BEGIN
+         DELETE FROM work_log_fts WHERE id = old.id;
+         INSERT INTO work_log_fts (id, text) VALUES (new.id, json_extract(new.json, '$.text'));
+     END;
+     CREATE TRIGGER work_log_fts_delete AFTER DELETE ON work_log BEGIN
+         DELETE FROM work_log_fts WHERE id = old.id;
+     END;
+     CREATE TABLE work_log_dismissed (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);",
 ];
 
 pub struct Store {

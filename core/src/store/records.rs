@@ -13,6 +13,7 @@ pub(super) fn table(entity: &str) -> Result<&'static str> {
         "calendar_import" => Ok("calendar_imports"),
         "work_log" => Ok("work_log"),
         "work_log_learning" => Ok("work_log_learning"),
+        "work_log_dismissed" => Ok("work_log_dismissed"),
         _ => Err(Error::Invalid("Unknown history record type.".into())),
     }
 }

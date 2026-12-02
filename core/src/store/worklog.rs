@@ -2,13 +2,43 @@
 //! store's transaction and undo history: undoing a correction also takes
 //! back what it taught.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use jiff::civil::Date;
+use serde::Deserialize;
 
 use super::records;
 use super::*;
-use crate::worklog::{self, Entry, Field, Learned, MAX_QUANTITY, MAX_TEXT, Reading};
+use crate::worklog::harvest::{self, Known};
+use crate::worklog::totals::{self, Filter, Period, Totals, Week};
+use crate::worklog::{self, Entry, Field, Learned, MAX_QUANTITY, MAX_TEXT, Offer, Reading};
+
+/// An "Add to log?" item the user hid. It is never offered again.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Dismissed {
+    id: String,
+    offer: String,
+    at: Timestamp,
+}
+
+/// Items already in an entry (archived ones too) or hidden.
+fn used_items(conn: &Connection) -> Result<HashSet<String>> {
+    let entries: Vec<Entry> = records::all(conn, "work_log")?;
+    let mut used: HashSet<String> = entries.into_iter().filter_map(|e| e.source).flat_map(|s| s.items).collect();
+    let mut st = conn.prepare("SELECT id FROM work_log_dismissed")?;
+    for id in st.query_map([], |r| r.get::<_, String>(0))? {
+        used.insert(id?);
+    }
+    Ok(used)
+}
+
+/// Every word of `query` appears in `text`, ignoring case: the search used
+/// when full-text search is not there.
+fn plain_match(text: &str, query: &str) -> bool {
+    let text = text.to_lowercase();
+    query.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).all(|w| text.contains(&w.to_lowercase()))
+}
 
 fn clean_text(text: &str) -> Result<String> {
     let text = text.trim();
@@ -133,6 +163,7 @@ impl Store {
                 reading,
                 user_fixed: Vec::new(),
                 archived: false,
+                source: None,
                 created_at: now,
                 updated_at: now,
                 revision: 1,
@@ -236,6 +267,97 @@ impl Store {
             entry.updated_at = now;
             records::put(tx, group, "work_log", &entry.id, &entry, "correct work log entry", now)?;
             Ok(entry)
+        })
+    }
+
+    /// Entries that pass `filter`, newest day first. Words are found with
+    /// SQLite full-text search ("book" finds "booked" and "booking").
+    pub fn search_work_log(&self, filter: &Filter) -> Result<Vec<Entry>> {
+        let month = filter.month().map_err(Error::Invalid)?;
+        if let Some(k) = filter.ksf.as_deref().filter(|k| !worklog::valid_ksf(k)) {
+            return Err(Error::Invalid(format!("{k} is not a KSF dimension.")));
+        }
+        let mut all = self.work_log()?;
+        if let Some(q) = totals::fts_query(&filter.text) {
+            match self.fts_ids(&q) {
+                Ok(ids) => all.retain(|e| ids.contains(&e.id)),
+                // Full-text search missing or broken: fall back to plain matching.
+                Err(_) => all.retain(|e| plain_match(&e.text, &filter.text)),
+            }
+        }
+        all.retain(|e| filter.keeps(e, month));
+        Ok(all)
+    }
+
+    fn fts_ids(&self, query: &str) -> Result<HashSet<String>> {
+        let mut st = self.conn.prepare("SELECT id FROM work_log_fts WHERE work_log_fts MATCH ?")?;
+        let ids = st.query_map([query], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<_>>()?;
+        Ok(ids)
+    }
+
+    /// The entries that pass `filter`, by ISO week, newest first.
+    pub fn work_log_timeline(&self, filter: &Filter) -> Result<Vec<Week>> {
+        Ok(totals::timeline(self.search_work_log(filter)?))
+    }
+
+    /// Totals for this week, this month and this year.
+    pub fn work_log_totals(&self, tz: &TimeZone, now: Timestamp) -> Result<Vec<Totals>> {
+        let entries = self.work_log()?;
+        let today = local_day(now, tz);
+        Ok(Period::ALL.iter().map(|p| totals::totals(&entries, *p, today)).collect())
+    }
+
+    /// "Add to log?" suggestions: finished work not yet in the log or hidden.
+    pub fn work_log_offers(&self, tz: &TimeZone, now: Timestamp) -> Result<Vec<Offer>> {
+        let (tasks, slots, lists, focus) =
+            (self.tasks()?, self.clinic_slots()?, self.waitlists()?, self.focus_sessions()?);
+        let known = Known { tasks: &tasks, slots: &slots, lists: &lists, focus: &focus };
+        Ok(harvest::offers(known, &used_items(&self.conn)?, &learned_map(&self.conn)?, tz, now))
+    }
+
+    fn offer(&self, id: &str, tz: &TimeZone, now: Timestamp) -> Result<Offer> {
+        self.work_log_offers(tz, now)?
+            .into_iter()
+            .find(|o| o.id == id)
+            .ok_or_else(|| Error::Invalid("This suggestion is no longer there.".into()))
+    }
+
+    /// Add a suggestion to the log as a new entry, on the day the work was
+    /// finished. `text` is the suggestion's words after the checker
+    /// ([`worklog::screen`]); it is read like any entry.
+    pub fn add_work_log_offer(&mut self, id: &str, text: &str, tz: &TimeZone, now: Timestamp) -> Result<Entry> {
+        let offer = self.offer(id, tz, now)?;
+        let text = clean_text(text)?;
+        let today = local_day(now, tz);
+        self.change(|tx, group| {
+            let day = offer.day.min(today);
+            let entry = Entry {
+                id: uuid::Uuid::now_v7().to_string(),
+                day,
+                reading: worklog::reread(&text, day, &learned_map(tx)?, None),
+                text,
+                // The day comes from the work itself, so a later edit keeps it.
+                user_fixed: vec![Field::Day],
+                archived: false,
+                source: Some(offer.source()),
+                created_at: now,
+                updated_at: now,
+                revision: 1,
+            };
+            records::put(tx, group, "work_log", &entry.id, &entry, "add suggestion to log", now)?;
+            Ok(entry)
+        })
+    }
+
+    /// Hide a suggestion for good. Undo brings it back.
+    pub fn dismiss_work_log_offer(&mut self, id: &str, tz: &TimeZone, now: Timestamp) -> Result<()> {
+        let offer = self.offer(id, tz, now)?;
+        self.change(|tx, group| {
+            for item in &offer.items {
+                let d = Dismissed { id: item.clone(), offer: offer.id.clone(), at: now };
+                records::put(tx, group, "work_log_dismissed", item, &d, "hide log suggestion", now)?;
+            }
+            Ok(())
         })
     }
 
@@ -433,5 +555,217 @@ mod tests {
         store.log_done("Booked 3 patients", &UTC, now()).unwrap();
         store.undo().unwrap();
         assert_eq!(store.undo().unwrap().unwrap().label, "old change");
+    }
+
+    fn fts_rows(s: &Store) -> (i64, i64) {
+        let q = |sql: &str| s.conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        (q("SELECT count(*) FROM work_log_fts"), q("SELECT count(*) FROM work_log"))
+    }
+
+    fn find(s: &Store, text: &str) -> Vec<String> {
+        s.search_work_log(&Filter { text: text.into(), archived: true, ..Filter::default() })
+            .unwrap()
+            .into_iter()
+            .map(|e| e.text)
+            .collect()
+    }
+
+    #[test]
+    fn the_bundled_sqlcipher_has_fts5() {
+        let s = Store::memory().unwrap();
+        let ok: i64 = s.conn.query_row("SELECT sqlite_compileoption_used('ENABLE_FTS5')", [], |r| r.get(0)).unwrap();
+        assert_eq!(ok, 1);
+    }
+
+    #[test]
+    fn search_stays_in_step_through_edit_archive_undo_and_restore() {
+        let mut s = Store::memory().unwrap();
+        let e = s.log_done("Booked 6 patients into Thursday's clinic", &UTC, now()).unwrap();
+        s.log_done("Chased 3 POs for dressings", &UTC, now()).unwrap();
+        assert_eq!(find(&s, "book"), ["Booked 6 patients into Thursday's clinic"], "a word start matches");
+        assert_eq!(find(&s, "booking clinic").len(), 1, "stemmed: booking finds booked");
+        assert_eq!(find(&s, "THURSDAY'S").len(), 1);
+        assert!(find(&s, "booked letters").is_empty(), "every word must match");
+
+        let edited = s.edit_work_log_text(&e.id, e.revision, "Typed 20 clinic letters", &UTC, now()).unwrap();
+        assert!(find(&s, "booked").is_empty());
+        assert_eq!(find(&s, "letters"), ["Typed 20 clinic letters"]);
+        assert_eq!(fts_rows(&s), (2, 2));
+
+        s.archive_work_log(&edited.id, edited.revision, true, now()).unwrap();
+        let hidden = s.search_work_log(&Filter { text: "letters".into(), ..Filter::default() }).unwrap();
+        assert!(hidden.is_empty(), "archived entries are hidden unless asked for");
+        assert_eq!(find(&s, "letters").len(), 1);
+        s.undo().unwrap(); // the archive
+        s.undo().unwrap(); // the edit
+        assert_eq!(find(&s, "booked").len(), 1);
+        assert!(find(&s, "letters").is_empty());
+        assert_eq!(fts_rows(&s), (2, 2));
+        s.undo().unwrap(); // the chase
+        s.undo().unwrap(); // the booking
+        assert!(find(&s, "booked").is_empty() && find(&s, "chased").is_empty());
+        assert_eq!(fts_rows(&s), (0, 0));
+    }
+
+    #[test]
+    fn search_survives_an_encrypted_backup_and_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = [5; 32];
+        let mut s = Store::open(&dir.path().join("main.db"), &key).unwrap();
+        s.log_done("Validated 40 RTT pathways", &UTC, now()).unwrap();
+        let backup = s.daily_backup(&dir.path().join("backups"), &key, now(), 14).unwrap().unwrap();
+        let dest = dir.path().join("restored.db");
+        restore_copy(&backup, Secret::Key(&key), &dest, &key).unwrap();
+        let mut restored = Store::open(&dest, &key).unwrap();
+        assert_eq!(find(&restored, "pathways").len(), 1);
+        restored.log_done("Validated 12 more pathways", &UTC, now()).unwrap();
+        assert_eq!(find(&restored, "validated").len(), 2, "the triggers came across too");
+    }
+
+    #[test]
+    fn search_falls_back_to_plain_matching_without_fts() {
+        let mut s = Store::memory().unwrap();
+        s.log_done("Booked 6 patients", &UTC, now()).unwrap();
+        s.conn.execute_batch("DROP TRIGGER work_log_fts_insert; DROP TABLE work_log_fts;").unwrap();
+        assert_eq!(find(&s, "PATIENTS").len(), 1);
+        assert!(find(&s, "letters").is_empty());
+    }
+
+    #[test]
+    fn filters_and_their_checks() {
+        let mut s = Store::memory().unwrap();
+        s.log_done("Booked 6 patients and chased 2 POs", &UTC, now()).unwrap();
+        s.log_done("Typed 20 clinic letters", &UTC, at("2026-10-20T09:00:00Z")).unwrap();
+        let count = |f: Filter| s.search_work_log(&f).unwrap().len();
+        assert_eq!(count(Filter::default()), 2);
+        assert_eq!(count(Filter { activity: Some(ActivityType::Chasing), ..Filter::default() }), 1);
+        assert_eq!(count(Filter { competency: Some(Competency::Communication), ..Filter::default() }), 1);
+        assert_eq!(count(Filter { ksf: Some("g5".into()), ..Filter::default() }), 1);
+        assert_eq!(count(Filter { month: Some("2026-10".into()), ..Filter::default() }), 1);
+        assert_eq!(count(Filter { month: Some("2026-10".into()), text: "booked".into(), ..Filter::default() }), 0);
+        assert!(matches!(
+            s.search_work_log(&Filter { ksf: Some("core9".into()), ..Filter::default() }),
+            Err(Error::Invalid(_))
+        ));
+        assert!(matches!(
+            s.search_work_log(&Filter { month: Some("Nov".into()), ..Filter::default() }),
+            Err(Error::Invalid(_))
+        ));
+        let weeks = s.work_log_timeline(&Filter::default()).unwrap();
+        assert_eq!(weeks.iter().map(|w| w.week).collect::<Vec<_>>(), vec![45, 43]);
+    }
+
+    #[test]
+    fn totals_for_this_week_month_and_year() {
+        let mut s = Store::memory().unwrap();
+        s.log_done("Filled 14 of 16 cancellation slots", &UTC, now()).unwrap();
+        s.log_done("Filled 3 cancellation slots", &UTC, at("2026-10-20T09:00:00Z")).unwrap();
+        let e = s.log_done("Couldn't fill 2 cancellation slots", &UTC, now()).unwrap();
+        assert!(e.reading.negated);
+        let t = s.work_log_totals(&UTC, now()).unwrap();
+        let amounts: Vec<f64> = t.iter().map(|t| t.tallies.first().map_or(0.0, |x| x.amount)).collect();
+        assert_eq!(amounts, vec![14.0, 14.0, 17.0]);
+        assert_eq!(t[1].label, "Nov 2026");
+    }
+
+    fn done_task(s: &mut Store, title: &str, when: Timestamp) -> Task {
+        let t = Task::new(title, when);
+        s.save(&t, when).unwrap();
+        s.complete(&t.id, when, &UTC).unwrap();
+        s.task(&t.id).unwrap()
+    }
+
+    #[test]
+    fn suggestions_are_offered_once_added_or_hidden_and_follow_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = [5; 32];
+        let path = dir.path().join("main.db");
+        let mut s = Store::open(&path, &key).unwrap();
+        let chase = done_task(&mut s, "Chase POs for dressings", at("2026-11-03T15:00:00Z"));
+        let gloves = done_task(&mut s, "Gloves", at("2026-11-02T10:00:00Z"));
+        let offers = s.work_log_offers(&UTC, now()).unwrap();
+        assert_eq!(
+            offers.iter().map(|o| o.text.as_str()).collect::<Vec<_>>(),
+            ["Chase POs for dressings", "Finished: Gloves"]
+        );
+
+        let added = s.add_work_log_offer(&offers[0].id, &offers[0].text, &UTC, now()).unwrap();
+        assert_eq!(added.day, "2026-11-03".parse().unwrap(), "the day the job was done");
+        assert_eq!(added.reading.activity, ActivityType::Chasing);
+        let source = added.source.clone().unwrap();
+        assert_eq!((source.kind, source.items), (worklog::SourceKind::Task, vec![format!("task:{}", chase.id)]));
+        assert!(s.add_work_log_offer(&offers[0].id, &offers[0].text, &UTC, now()).is_err(), "never twice");
+        // An edit keeps the day the work was done.
+        let edited =
+            s.edit_work_log_text(&added.id, added.revision, "Chased 4 POs for dressings", &UTC, now()).unwrap();
+        assert_eq!(edited.day, added.day);
+
+        s.dismiss_work_log_offer(&format!("task:{}", gloves.id), &UTC, now()).unwrap();
+        assert!(s.work_log_offers(&UTC, now()).unwrap().is_empty());
+        assert!(s.dismiss_work_log_offer(&format!("task:{}", gloves.id), &UTC, now()).is_err());
+
+        // A restart remembers both.
+        drop(s);
+        let mut s = Store::open(&path, &key).unwrap();
+        assert!(s.work_log_offers(&UTC, now()).unwrap().is_empty());
+        // Archiving the entry does not bring the suggestion back.
+        let e = s.work_log().unwrap().remove(0);
+        s.archive_work_log(&e.id, e.revision, true, now()).unwrap();
+        assert!(s.work_log_offers(&UTC, now()).unwrap().is_empty());
+        s.undo().unwrap(); // archive
+        assert_eq!(s.undo().unwrap().unwrap().label, "hide log suggestion");
+        assert_eq!(s.work_log_offers(&UTC, now()).unwrap().len(), 1, "undo brings a hidden one back");
+        s.undo().unwrap(); // edit
+        assert_eq!(s.undo().unwrap().unwrap().label, "add suggestion to log");
+        assert_eq!(s.work_log_offers(&UTC, now()).unwrap().len(), 2);
+        // Nothing is ever added by itself.
+        assert!(s.work_log().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_masked_suggestion_saves_the_masked_words() {
+        let mut s = Store::memory().unwrap();
+        done_task(&mut s, "Rebooked Mrs Smith", at("2026-11-03T15:00:00Z"));
+        let offer = s.work_log_offers(&UTC, now()).unwrap().remove(0);
+        let masked = worklog::screen(&offer.text, worklog::Choice::Mask, 2026).unwrap();
+        let e = s.add_work_log_offer(&offer.id, &masked, &UTC, now()).unwrap();
+        assert_eq!(e.text, "Rebooked [name]");
+        assert!(find(&s, "smith").is_empty());
+    }
+
+    #[test]
+    fn migration_from_version_eight_indexes_old_entries() {
+        let conn = Connection::open_in_memory().unwrap();
+        for (i, step) in MIGRATIONS.iter().take(8).enumerate() {
+            conn.execute_batch(step).unwrap();
+            conn.pragma_update(None, "user_version", i as i64 + 1).unwrap();
+        }
+        // An entry as L1 saved it: no source field.
+        let reading = worklog::read("Validated 40 RTT pathways", "2026-11-04".parse().unwrap(), &HashMap::new());
+        let json = serde_json::json!({
+            "id": "0192f0c4-0000-7000-8000-000000000031", "day": "2026-11-04", "text": "Validated 40 RTT pathways",
+            "reading": reading, "userFixed": [], "archived": false, "createdAt": now(), "updatedAt": now(), "revision": 1
+        });
+        conn.execute(
+            "INSERT INTO work_log (id,json,updated_at) VALUES (?,?,?)",
+            params!["0192f0c4-0000-7000-8000-000000000031", json.to_string(), now().as_second()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO history (group_id, task_id, label, at, entity) VALUES (1, '0192f0c4-0000-7000-8000-000000000031', 'log done', ?, 'work_log')",
+            params![now().as_second()],
+        )
+        .unwrap();
+        let mut store = Store::init(conn).unwrap();
+        assert_eq!(store.schema_version().unwrap(), 9);
+        let old = store.work_log().unwrap().remove(0);
+        assert_eq!(old.source, None);
+        assert_eq!(find(&store, "pathways").len(), 1, "old entries are searchable");
+        let e = store.edit_work_log_text(&old.id, old.revision, "Validated 41 RTT pathways", &UTC, now()).unwrap();
+        assert_eq!(e.text, "Validated 41 RTT pathways");
+        assert_eq!(fts_rows(&store), (1, 1));
+        store.undo().unwrap();
+        assert_eq!(store.undo().unwrap().unwrap().label, "log done");
+        assert_eq!(fts_rows(&store), (0, 0));
     }
 }
