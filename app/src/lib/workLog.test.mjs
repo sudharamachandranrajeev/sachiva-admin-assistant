@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { amount, dayLabel, doneText, isoDay, parseAmount, sureness, toggle } from './workLog.ts'
+import { amount, dayLabel, doneText, emptyFilter, filtering, isoDay, parseAmount, recentMonths, summaryParts, sureness, tallyText, toggle } from './workLog.ts'
 
 test('done: prefix routes quick capture to the work log', () => {
   assert.equal(doneText('done: filled 3 slots'), 'filled 3 slots')
@@ -49,4 +49,38 @@ test('sureness, day labels and toggles', () => {
   assert.equal(isoDay(today), '2026-11-04')
   assert.deepEqual(toggle(['a', 'b'], 'a'), ['b'])
   assert.deepEqual(toggle(['a'], 'b'), ['a', 'b'])
+})
+
+const t = (over) => ({ activity: 'booking', unit: null, amount: 0, counted: 0, times: 0, ...over })
+test('running totals read in plain words, times apart from amounts', () => {
+  assert.equal(tallyText(t({ unit: 'cancellation slots', amount: 40, counted: 3 }), 'Cancelled slots'), '40 cancellation slots')
+  assert.equal(tallyText(t({ unit: '£', amount: 1500, counted: 2 }), 'Orders'), '£1,500')
+  assert.equal(tallyText(t({ amount: 6, counted: 1 }), 'Booking'), 'Booking: 6')
+  assert.equal(tallyText(t({ times: 3 }), 'Booking'), 'Booking 3 times')
+  assert.equal(tallyText(t({ unit: 'patients', times: 1 }), 'Booking'), 'Booking (patients) 1 time')
+  assert.equal(tallyText(t({ unit: '%', times: 2 }), 'Improving'), 'Improving 2 times')
+  assert.equal(tallyText(t({ unit: 'letters', amount: 12, counted: 2, times: 2 }), 'Letters'), '12 letters, plus 2 times with no number')
+})
+
+test('summary names the type only when a unit is shared', () => {
+  const label = (id) => ({ booking: 'Booking', patient_contact: 'Patient contact', chasing: 'Chasing' })[id]
+  const { parts, more } = summaryParts([
+    t({ unit: 'patients', amount: 10, counted: 1, activity: 'patient_contact' }),
+    t({ unit: 'patients', amount: 6, counted: 1 }),
+    t({ unit: 'purchase orders', amount: 2, counted: 1, activity: 'chasing' }),
+    t({ times: 1 }),
+  ], label, 3)
+  assert.deepEqual(parts, ['10 patients (Patient contact)', '6 patients (Booking)', '2 purchase orders'])
+  assert.equal(more, 1)
+})
+
+test('month choices and filters', () => {
+  const months = recentMonths(new Date(2027, 0, 15), 3)
+  assert.deepEqual(months.map((m) => m.value), ['2027-01', '2026-12', '2026-11'])
+  assert.match(months[1].label, /December 2026/)
+  const f = emptyFilter()
+  assert.equal(filtering(f), false)
+  assert.equal(filtering({ ...f, archived: true }), false, 'showing archived is not a filter')
+  assert.equal(filtering({ ...f, text: '  ' }), false)
+  assert.equal(filtering({ ...f, ksf: 'g5' }), true)
 })

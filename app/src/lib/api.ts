@@ -125,6 +125,8 @@ export interface WorkLogEntry {
   reading: Reading
   userFixed: WorkLogField[]
   archived: boolean
+  /** Set when the entry came from an "Add to log?" suggestion. */
+  source?: LogSource | null
   createdAt: string
   updatedAt: string
   revision: number
@@ -134,6 +136,33 @@ export type LogChoice = 'check' | 'mask' | 'keep'
 export interface LogResult { entry: WorkLogEntry | null; findings: Finding[] }
 export interface Named { id: string; label: string }
 export interface WorkLogCatalogue { activities: Named[]; competencies: Named[]; ksf: Named[] }
+export type LogPeriod = 'week' | 'month' | 'year'
+/** One running total: an amount of a unit, and times done with no number. */
+export interface Tally { activity: string; unit: string | null; amount: number; counted: number; times: number }
+export interface LogTotals { period: LogPeriod; start: string; end: string; label: string; entries: number; tallies: Tally[] }
+export interface LogWeek {
+  year: number
+  week: number
+  start: string
+  end: string
+  label: string
+  dates: string
+  entries: WorkLogEntry[]
+  tallies: Tally[]
+}
+/** Empty fields do not filter. `month` is YYYY-MM. */
+export interface LogFilter {
+  text: string
+  activity: string | null
+  competency: string | null
+  ksf: string | null
+  month: string | null
+  archived: boolean
+}
+export type LogSourceKind = 'task' | 'clinicSlots' | 'delivery' | 'procurement' | 'focus'
+export interface LogSource { kind: LogSourceKind; id: string; items: string[] }
+/** "Add to log?": finished work Sachiva already knows about. */
+export interface LogOffer { id: string; kind: LogSourceKind; day: string; at: string; text: string; items: string[]; reading: Reading }
 
 export interface Trashed {
   task: Task
@@ -428,6 +457,11 @@ export const api = {
   fixWorkLog: (entry: WorkLogEntry) => invoke<WorkLogEntry>('fix_work_log', { entry }),
   archiveWorkLog: (id: string, revision: number, archived: boolean) =>
     invoke<WorkLogEntry>('archive_work_log', { id, revision, archived }),
+  workLogTotals: () => invoke<LogTotals[]>('work_log_totals'),
+  workLogTimeline: (filter: LogFilter) => invoke<LogWeek[]>('work_log_timeline', { filter }),
+  workLogOffers: () => invoke<LogOffer[]>('work_log_offers'),
+  addWorkLogOffer: (id: string, choice: LogChoice = 'check') => invoke<LogResult>('add_work_log_offer', { id, choice }),
+  dismissWorkLogOffer: (id: string) => invoke<null>('dismiss_work_log_offer', { id }),
   doneTasks: () => invoke<Task[]>('done_tasks'),
   newTask: (title: string) => invoke<Task>('new_task', { title }),
   saveTask: (task: Task) => invoke<Task>('save_task', { task }),

@@ -5,7 +5,7 @@
 use crate::{App, CommandResult, changed};
 use sachiva_core::checker::Finding;
 use sachiva_core::jiff::Timestamp;
-use sachiva_core::worklog::{self, Catalogue, Choice, Entry};
+use sachiva_core::worklog::{self, Catalogue, Choice, Entry, Filter, Offer, Totals, Week};
 use serde::Serialize;
 use tauri::{AppHandle, State};
 
@@ -79,4 +79,51 @@ pub fn archive_work_log(
     let entry = state.with(|s| s.archive_work_log(&id, revision, archived, Timestamp::now()))?;
     changed(&app);
     Ok(entry)
+}
+
+/// Totals for this week, this month and this year.
+#[tauri::command]
+pub fn work_log_totals(state: State<App>) -> CommandResult<Vec<Totals>> {
+    state.with(|s| s.work_log_totals(&state.tz, Timestamp::now()))
+}
+
+/// Entries that pass the search and filters, by week, newest first.
+#[tauri::command]
+pub fn work_log_timeline(state: State<App>, filter: Filter) -> CommandResult<Vec<Week>> {
+    state.with(|s| s.work_log_timeline(&filter))
+}
+
+/// "Add to log?" suggestions.
+#[tauri::command]
+pub fn work_log_offers(state: State<App>) -> CommandResult<Vec<Offer>> {
+    state.with(|s| s.work_log_offers(&state.tz, Timestamp::now()))
+}
+
+/// Add a suggestion as an entry. Its words pass the checker first, like any
+/// entry: with findings and no choice, nothing is saved.
+#[tauri::command]
+pub fn add_work_log_offer(
+    app: AppHandle,
+    state: State<App>,
+    id: String,
+    choice: Option<Choice>,
+) -> CommandResult<LogResult> {
+    let now = Timestamp::now();
+    let offer = state.with(|s| s.work_log_offers(&state.tz, now))?.into_iter().find(|o| o.id == id);
+    let offer = offer.ok_or("This suggestion is no longer there.")?;
+    let text = match screen(&state, &offer.text, choice.unwrap_or_default()) {
+        Ok(text) => text,
+        Err(findings) => return Ok(LogResult { entry: None, findings }),
+    };
+    let entry = state.with(|s| s.add_work_log_offer(&id, &text, &state.tz, now))?;
+    changed(&app);
+    Ok(LogResult { entry: Some(entry), findings: Vec::new() })
+}
+
+/// Hide a suggestion for good.
+#[tauri::command]
+pub fn dismiss_work_log_offer(app: AppHandle, state: State<App>, id: String) -> CommandResult<()> {
+    state.with(|s| s.dismiss_work_log_offer(&id, &state.tz, Timestamp::now()))?;
+    changed(&app);
+    Ok(())
 }

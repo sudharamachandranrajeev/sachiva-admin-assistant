@@ -1,6 +1,6 @@
 // Helpers for the work log: the "done:" prefix, how a reading's amount is
 // shown, and reading an amount the user types back in.
-import type { Reading } from './api'
+import type { LogFilter, Reading, Tally } from './api'
 
 /** Largest number an amount may hold; matches core's MAX_QUANTITY. */
 export const MAX_AMOUNT = 1_000_000_000
@@ -92,4 +92,47 @@ export function isoDay(date = new Date()): string {
 /** Add `id` to the list, or take it out if it is there. */
 export function toggle<T>(list: T[], id: T): T[] {
   return list.includes(id) ? list.filter((x) => x !== id) : [...list, id]
+}
+
+/** One running total in plain words: "40 cancellation slots", "£500",
+ *  "Booking: 6" (a number with no unit), "Booking 3 times" (no number), or
+ *  "12 letters, plus 2 times with no number" when both. `label` names the type. */
+export function tallyText(t: Tally, label: string): string {
+  const unit = t.unit?.trim() ?? ''
+  const times = (n: number) => `${n} ${n === 1 ? 'time' : 'times'}`
+  if (!t.counted) return `${label}${unit && unit !== '%' ? ` (${unit})` : ''} ${times(t.times)}`
+  const n = unit === '£' ? `£${num(t.amount)}` : unit ? `${num(t.amount)} ${unit}` : `${label}: ${num(t.amount)}`
+  return t.times ? `${n}, plus ${times(t.times)} with no number` : n
+}
+
+/** The summary line's parts, biggest first, at most `max` of them. When two
+ *  types share a unit, the type is named so "6 patients" is not ambiguous. */
+export function summaryParts(tallies: Tally[], label: (id: string) => string, max = 6): { parts: string[]; more: number } {
+  const units = new Map<string, number>()
+  for (const t of tallies) if (t.counted && t.unit) units.set(t.unit.toLowerCase(), (units.get(t.unit.toLowerCase()) ?? 0) + 1)
+  const parts = tallies.slice(0, max).map((t) => {
+    const text = tallyText(t, label(t.activity))
+    return t.counted && t.unit && (units.get(t.unit.toLowerCase()) ?? 0) > 1 ? `${text} (${label(t.activity)})` : text
+  })
+  return { parts, more: Math.max(0, tallies.length - max) }
+}
+
+/** The last `n` months, newest first, for the month filter: value YYYY-MM. */
+export function recentMonths(today = new Date(), n = 24): { value: string; label: string }[] {
+  const out = []
+  for (let i = 0; i < n; i++) {
+    const d = new Date(today.getFullYear(), today.getMonth() - i, 1)
+    const value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+    out.push({ value, label: d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }) })
+  }
+  return out
+}
+
+export function emptyFilter(): LogFilter {
+  return { text: '', activity: null, competency: null, ksf: null, month: null, archived: false }
+}
+
+/** Whether any search or filter is set (showing archived is not a filter). */
+export function filtering(f: LogFilter): boolean {
+  return Boolean(f.text.trim() || f.activity || f.competency || f.ksf || f.month)
 }
