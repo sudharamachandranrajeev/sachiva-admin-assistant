@@ -43,7 +43,14 @@ fn story(b: &mut Vec<Block>, s: &Story, entries: &[&Entry]) {
             .map_or_else(|| "Your words".into(), |e| format!("Your words, {}", day(e.day))),
         (Some(id), _) => entries.iter().find(|e| &e.id == id).map_or_else(
             || "Work log".into(),
-            |e| format!("Entry {}{}", day(e.day), if from == From::Record { ", Sachiva records" } else { "" }),
+            |e| {
+                let how = match from {
+                    From::Record => ", Sachiva records",
+                    From::Ai => ", reworded with AI help",
+                    _ => "",
+                };
+                format!("Entry {}{how}", day(e.day))
+            },
         ),
         (None, _) => "Your words".into(),
     };

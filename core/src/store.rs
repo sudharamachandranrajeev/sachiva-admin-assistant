@@ -17,6 +17,7 @@ use crate::model::{Kind, Span, Task};
 use crate::recur;
 use crate::waitlist::{Figures, WaitList};
 
+mod ai;
 pub mod calendar;
 mod clinic;
 pub mod focus;

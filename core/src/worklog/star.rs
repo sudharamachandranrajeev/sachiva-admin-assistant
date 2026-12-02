@@ -69,6 +69,9 @@ pub enum From {
     Record,
     /// Typed by the user.
     You,
+    /// Reworded by the optional AI help from an entry's sentence, and
+    /// accepted by the user. It still points at that entry.
+    Ai,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
