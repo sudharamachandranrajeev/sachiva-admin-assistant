@@ -24,11 +24,16 @@
 //! `sachiva_held`, never applied. After an app update every held row is
 //! tried again.
 
-use brahma_sync::{Row, SyncError, SyncStore, Tables};
+use std::collections::BTreeSet;
+
+use brahma_sync::{KeptEdit, Row, SyncError, SyncStore, Tables};
+use sachiva_core::jiff::Timestamp;
+use sachiva_core::jiff::tz::TimeZone;
 use sachiva_core::rusqlite::{Connection, params};
 use sachiva_core::store::sync::{ENTITIES, Queued, RowData};
 use sachiva_core::store::{self, Store};
 use sachiva_core::worklog::share::TABLE;
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 /// The row format this Sachiva writes and reads. A row with a higher `v`
@@ -58,6 +63,11 @@ const SCHEMA: &str = "
         v INTEGER,
         app TEXT NOT NULL,
         PRIMARY KEY (tbl, id)
+    );
+    CREATE TABLE IF NOT EXISTS sachiva_clash (
+        entity TEXT NOT NULL,
+        id TEXT NOT NULL,
+        PRIMARY KEY (entity, id)
     );
     CREATE TRIGGER IF NOT EXISTS sachiva_inbox_insert AFTER INSERT ON brahma_rows
     WHEN substr(NEW.tbl, 1, 8) = 'sachiva_'
@@ -192,6 +202,28 @@ pub struct Staged {
 pub struct Applied {
     pub applied: usize,
     pub held: usize,
+    /// Whether a clinic slot or reference changed (check for clashes).
+    pub clinic: bool,
+}
+
+/// A version of a record that a newer change from another device replaced,
+/// for "Changes replaced on another device".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Replaced {
+    pub table: String,
+    pub id: String,
+    /// "Job", "Waiting reference", …
+    pub kind: String,
+    pub title: String,
+    /// Whether the replaced version was made here or on another device.
+    pub here: bool,
+    /// When it was replaced (UTC, ISO 8601).
+    pub at: String,
+    /// The replaced version was a deletion.
+    pub deleted: bool,
+    /// False when this Sachiva cannot read it (made by a newer one).
+    pub can_restore: bool,
 }
 
 /// A row held back, for the "made by a newer Sachiva" notice.
@@ -280,15 +312,27 @@ impl Bridge {
             st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?
         };
         let mut done = Applied::default();
+        // Milestones another device's tombstone took away here.
+        let mut gone_milestones = Vec::new();
         for (tbl, id) in items {
             let outcome = match (entity(&tbl), sync.get(&tbl, &id)?) {
                 (Some(e), Some(row)) => match decode(&row, self.known) {
                     Incoming::Row(r) => write(store, e, &id, Some(&r))?,
-                    Incoming::Gone => write(store, e, &id, None)?,
+                    Incoming::Gone => {
+                        if e == "work_log_milestone"
+                            && let Some(here) = store.synced_row(e, &id).map_err(store_err)?
+                        {
+                            gone_milestones.push(here);
+                        }
+                        write(store, e, &id, None)?
+                    }
                     Incoming::Held(h) => Outcome::Held(h),
                 },
                 _ => Outcome::Skip,
             };
+            if matches!(outcome, Outcome::Applied) && matches!(entity(&tbl), Some("clinic_slot" | "clinic_entry")) {
+                done.clinic = true;
+            }
             let tx = self.conn.unchecked_transaction()?;
             tx.execute("DELETE FROM sachiva_inbox WHERE tbl = ? AND id = ?", params![tbl, id])?;
             match outcome {
@@ -312,7 +356,127 @@ impl Bridge {
             }
             tx.commit()?;
         }
+        // Once every row is in: a milestone the log here still reaches stays.
+        for m in &gone_milestones {
+            store.keep_reached_milestone(m, Timestamp::now()).map_err(store_err)?;
+        }
+        self.review(store, sync)?;
         Ok(done)
+    }
+
+    /// Bring the store's list of held rows and the kept edits up to date
+    /// with the store: after every apply, and after a local change that may
+    /// settle a booking clash.
+    ///
+    /// A kept edit is dropped when there is nothing left to choose: it is
+    /// the same as the record now, it belongs to no Sachiva record (the
+    /// shared work-log row), it is a milestone (the earliest one is kept
+    /// instead), or it is a booking whose clash was just settled.
+    pub fn review(&self, store: &mut Store, sync: &SyncStore) -> Result<(), SyncError> {
+        let held: Vec<(String, String)> =
+            self.held()?.into_iter().filter_map(|h| entity(&h.table).map(|e| (e.to_string(), h.id))).collect();
+        store.set_held(&held).map_err(store_err)?;
+
+        let clashing: BTreeSet<(String, String)> = clash_rows(store)?;
+        let before: BTreeSet<(String, String)> = {
+            let mut st = self.conn.prepare("SELECT entity, id FROM sachiva_clash")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?
+        };
+        for k in sync.kept_edits()? {
+            let Some(e) = entity(&k.table) else {
+                sync.dismiss_kept(&k)?;
+                continue;
+            };
+            let key = (e.to_string(), k.id.clone());
+            if before.contains(&key) && !clashing.contains(&key) {
+                sync.dismiss_kept(&k)?;
+                continue;
+            }
+            let here = store.synced_row(e, &k.id).map_err(store_err)?;
+            match decode(&kept_row(&k), self.known) {
+                Incoming::Row(r) if e == "work_log_milestone" => {
+                    store.keep_earliest_milestone(&r).map_err(store_err)?;
+                    sync.dismiss_kept(&k)?;
+                }
+                Incoming::Row(r) if here.as_ref() == Some(&r) => sync.dismiss_kept(&k)?,
+                Incoming::Gone if here.is_none() => sync.dismiss_kept(&k)?,
+                _ => {}
+            }
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM sachiva_clash", [])?;
+        for (e, id) in &clashing {
+            tx.execute("INSERT INTO sachiva_clash (entity, id) VALUES (?, ?)", params![e, id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// "Changes replaced on another device", newest first. A booking caught
+    /// in a clash is left to the clash card.
+    pub fn replaced(&self, store: &Store, sync: &SyncStore, tz: &TimeZone) -> Result<Vec<Replaced>, SyncError> {
+        let clashing = clash_rows(store)?;
+        let me = sync.device_id().to_string();
+        let mut out = Vec::new();
+        for k in sync.kept_edits()? {
+            let Some(e) = entity(&k.table) else { continue };
+            if clashing.contains(&(e.to_string(), k.id.clone())) {
+                continue;
+            }
+            let incoming = decode(&kept_row(&k), self.known);
+            let json = k.row.get(COLUMN_JSON).and_then(Value::as_str).unwrap_or("");
+            let named = store.describe_synced(e, &k.id, json, tz);
+            let hlc = k.row.get("hlc").and_then(Value::as_str).unwrap_or("");
+            out.push(Replaced {
+                table: k.table.clone(),
+                id: k.id.clone(),
+                kind: named.kind,
+                title: named.title,
+                here: writer(hlc).is_none_or(|d| d == me),
+                at: k.at.clone(),
+                deleted: incoming == Incoming::Gone,
+                can_restore: !matches!(incoming, Incoming::Held(_)),
+            });
+        }
+        Ok(out)
+    }
+
+    /// Make a replaced version the current one here and, once sent, on every
+    /// device. One undo step where undo knows the record.
+    pub fn restore(
+        &self,
+        store: &mut Store,
+        sync: &SyncStore,
+        tbl: &str,
+        id: &str,
+        now: Timestamp,
+    ) -> Result<(), SyncError> {
+        let k = find_kept(sync, tbl, id)?;
+        let e = entity(tbl).ok_or_else(|| SyncError::Message("Sachiva does not keep that kind of record.".into()))?;
+        let row = match decode(&kept_row(&k), self.known) {
+            Incoming::Row(r) => Some(r),
+            Incoming::Gone => None,
+            Incoming::Held(_) => {
+                return Err(SyncError::Message(
+                    "This change was made by a newer Sachiva. Update this device to restore it.".into(),
+                ));
+            }
+        };
+        store.restore_replaced(e, id, row.as_ref(), now).map_err(store_err)?;
+        sync.dismiss_kept(&k)?;
+        self.review(store, sync)
+    }
+
+    /// Forget a replaced version: the newer change stays.
+    pub fn dismiss(sync: &SyncStore, tbl: &str, id: &str) -> Result<(), SyncError> {
+        sync.dismiss_kept(&find_kept(sync, tbl, id)?)
+    }
+
+    /// Which device last wrote a record, as far as this device knows: `None`
+    /// for this one (or a record never synced).
+    pub fn written_by(sync: &SyncStore, entity: &str, id: &str) -> Result<Option<String>, SyncError> {
+        let me = sync.device_id();
+        Ok(sync.get(&table(entity), id)?.and_then(|r| writer(&r.hlc).filter(|d| *d != me).map(str::to_string)))
     }
 
     /// Rows held back, for the notice.
@@ -337,9 +501,50 @@ impl Bridge {
     /// After signing out: forget the inbox and held rows with the rest of
     /// the synced rows.
     pub fn reset(&self) -> Result<(), SyncError> {
-        self.conn.execute_batch("DELETE FROM sachiva_inbox; DELETE FROM sachiva_held;")?;
+        self.conn.execute_batch("DELETE FROM sachiva_inbox; DELETE FROM sachiva_held; DELETE FROM sachiva_clash;")?;
         Ok(())
     }
+}
+
+/// The device id at the end of a stamp (`<millis>-<counter>-<device>`).
+fn writer(hlc: &str) -> Option<&str> {
+    hlc.splitn(3, '-').nth(2).filter(|d| !d.is_empty())
+}
+
+/// A kept edit as a row, to read it like any other.
+fn kept_row(k: &KeptEdit) -> Row {
+    let deleted = match k.row.get("deleted") {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
+        _ => false,
+    };
+    Row {
+        table: k.table.clone(),
+        id: k.id.clone(),
+        hlc: k.row.get("hlc").and_then(Value::as_str).unwrap_or("").to_string(),
+        deleted,
+        values: k.row.clone(),
+        children: None,
+    }
+}
+
+fn find_kept(sync: &SyncStore, tbl: &str, id: &str) -> Result<KeptEdit, SyncError> {
+    sync.kept_edits()?
+        .into_iter()
+        .find(|k| k.table == tbl && k.id == id)
+        .ok_or_else(|| SyncError::Message("That replaced change is no longer here.".into()))
+}
+
+/// Every clinic slot and reference caught in a booking clash now.
+fn clash_rows(store: &Store) -> Result<BTreeSet<(String, String)>, SyncError> {
+    let clashes = store.clinic_clashes().map_err(store_err)?;
+    Ok(clashes
+        .iter()
+        .flat_map(|c| {
+            let slots = c.slot_ids.iter().map(|id| ("clinic_slot".to_string(), id.clone()));
+            slots.chain(c.entry_ids.iter().map(|id| ("clinic_entry".to_string(), id.clone())))
+        })
+        .collect())
 }
 
 fn write(store: &mut Store, entity: &str, id: &str, row: Option<&RowData>) -> Result<Outcome, SyncError> {

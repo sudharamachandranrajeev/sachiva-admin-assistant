@@ -505,3 +505,303 @@ fn signing_out_forgets_the_synced_rows_and_stops_queueing() {
     assert!(b.store.borrow().sync_enabled().unwrap());
     assert_eq!(c.pushed, Pushed::Synced { wrote: true });
 }
+
+/// "Changes replaced on another device" on `d`.
+fn replaced(d: &Device) -> Vec<Replaced> {
+    d.bridge.replaced(&d.store.borrow(), &d.sync, &UTC).unwrap()
+}
+
+#[test]
+fn a_replaced_change_is_listed_and_restore_makes_it_win_everywhere() {
+    let server = Mem::default();
+    let (mut a, mut b) = (Device::new(), Device::new());
+    settle(&mut [&mut a, &mut b], &server);
+    let t = Task::new("Order gloves", now());
+    a.store.borrow_mut().save(&t, now()).unwrap();
+    settle(&mut [&mut a, &mut b], &server);
+    // Both edit the same job offline; b's edit is the later one.
+    a.store.borrow_mut().save(&Task { title: "Order gloves, size M".into(), ..t.clone() }, now()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    b.store.borrow_mut().save(&Task { title: "Order gloves, size L".into(), ..t.clone() }, now()).unwrap();
+    settle(&mut [&mut a, &mut b], &server);
+    for d in [&a, &b] {
+        assert_eq!(d.store.borrow().task(&t.id).unwrap().title, "Order gloves, size L");
+    }
+    // a's edit is not lost: b, where the clash was seen, lists it.
+    let list = replaced(&b);
+    assert_eq!(list.len(), 1, "{list:?}");
+    let r = &list[0];
+    assert_eq!(
+        (r.kind.as_str(), r.title.as_str(), r.here, r.deleted, r.can_restore),
+        ("Job", "Order gloves, size M", false, false, true)
+    );
+    assert!(replaced(&a).is_empty(), "a sent first and saw no clash");
+
+    // Restore makes it the current version on both devices, as one undo step.
+    b.bridge.restore(&mut b.store.borrow_mut(), &b.sync, &r.table, &r.id, now()).unwrap();
+    assert!(replaced(&b).is_empty());
+    settle(&mut [&mut a, &mut b], &server);
+    for d in [&a, &b] {
+        assert_eq!(d.store.borrow().task(&t.id).unwrap().title, "Order gloves, size M");
+        assert!(replaced(d).is_empty());
+    }
+    assert_eq!(b.store.borrow_mut().undo().unwrap().unwrap().label, "restore a replaced change");
+    settle(&mut [&mut a, &mut b], &server);
+    assert_eq!(a.store.borrow().task(&t.id).unwrap().title, "Order gloves, size L", "the undo syncs too");
+
+    // Dismiss forgets one: the newer change stays.
+    let s = Task::new("Scan letters", now());
+    a.store.borrow_mut().save(&s, now()).unwrap();
+    settle(&mut [&mut a, &mut b], &server);
+    a.store.borrow_mut().save(&Task { notes: "Mine".into(), ..s.clone() }, now()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    b.store.borrow_mut().save(&Task { notes: "Theirs".into(), ..s.clone() }, now()).unwrap();
+    settle(&mut [&mut a, &mut b], &server);
+    let list = replaced(&b);
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].title, "Scan letters");
+    Bridge::dismiss(&b.sync, &list[0].table, &list[0].id).unwrap();
+    assert!(replaced(&b).is_empty());
+    settle(&mut [&mut a, &mut b], &server);
+    for d in [&a, &b] {
+        assert!(replaced(d).is_empty());
+        assert_eq!(d.store.borrow().task(&s.id).unwrap().notes, "Theirs");
+    }
+}
+
+/// A list, one open slot two hours from now and two waiting references,
+/// made on `a` and synced to `b`.
+fn clinic(a: &mut Device, b: &mut Device, server: &Mem) -> (Slot, Slot, Ref, Ref) {
+    settle(&mut [a, b], server);
+    let list = WaitList::new("Clinic A");
+    let mut s = a.store.borrow_mut();
+    s.save_waitlist(&list, now()).unwrap();
+    let target = "2026-12-10".parse().unwrap();
+    let e1 = s.save_clinic_entry(Ref::new(list.id.clone(), "REF-A17".into(), target, now()), now()).unwrap();
+    let e2 = s.save_clinic_entry(Ref::new(list.id.clone(), "REF-B18".into(), target, now()), now()).unwrap();
+    let start = now() + SignedDuration::from_hours(2);
+    let s1 = s.save_clinic_slot(Slot::new(list.id.clone(), start, now()), now()).unwrap();
+    let s2 =
+        s.save_clinic_slot(Slot::new(list.id.clone(), start + SignedDuration::from_hours(1), now()), now()).unwrap();
+    drop(s);
+    settle(&mut [a, b], server);
+    (s1, s2, e1, e2)
+}
+
+fn clashes(d: &Device) -> Vec<crate::clinic::ClashView> {
+    let s = d.store.borrow();
+    let by = |e: &str, id: &str| crate::sync::device_words(Bridge::written_by(&d.sync, e, id).unwrap().as_deref());
+    crate::clinic::clash_views(
+        &s.clinic_clashes().unwrap(),
+        &s.clinic_slots().unwrap(),
+        &s.clinic_entries().unwrap(),
+        &s.waitlists().unwrap(),
+        &UTC,
+        by,
+    )
+}
+
+#[test]
+fn two_references_booked_into_one_slot_clash_on_both_devices_until_settled() {
+    let server = Mem::default();
+    let (mut a, mut b) = (Device::new(), Device::new());
+    let (s1, _, e1, e2) = clinic(&mut a, &mut b, &server);
+    // Each device fills the same slot offline, with a different reference.
+    a.store.borrow_mut().close_clinic_slot(&s1.id, s1.revision, Some(&e1.id), now(), &UTC).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    b.store.borrow_mut().close_clinic_slot(&s1.id, s1.revision, Some(&e2.id), now(), &UTC).unwrap();
+    settle(&mut [&mut a, &mut b], &server);
+    let (on_a, on_b) = (clashes(&a), clashes(&b));
+    assert_eq!(on_a.len(), 1, "{on_a:?}");
+    assert_eq!(on_b.len(), 1);
+    let c = &on_a[0];
+    assert_eq!(c.kind, sachiva_core::clinic::ClashKind::SharedSlot);
+    assert_eq!(c.title, "Booking clash: check before calling anyone");
+    assert_eq!(c.slots, vec!["Clinic A · Mon 30 Nov, 11:00".to_string()]);
+    let short_b = &b.id()[..4];
+    assert!(c.bookings.iter().any(|x| x.starts_with("REF-A17 in Clinic A · Mon 30 Nov, 11:00, booked on this device")));
+    assert!(c.bookings.iter().any(|x| x.starts_with("REF-B18") && x.contains(&format!("another device ({short_b})"))));
+    let labels: Vec<&str> = on_b[0].options.iter().map(|o| o.label.as_str()).collect();
+    assert_eq!(labels, ["Keep REF-A17, return REF-B18 to waiting", "Keep REF-B18, return REF-A17 to waiting"]);
+    // The losing slot write is left to the card, not the replaced list.
+    assert!(replaced(&a).iter().chain(replaced(&b).iter()).all(|r| !r.table.contains("clinic")));
+    // Nothing is fixed on its own: another sync leaves it.
+    settle(&mut [&mut a, &mut b], &server);
+    assert_eq!(clashes(&a).len(), 1);
+
+    // Settled on b, it clears on both; one undoable change.
+    let keep = on_b[0].options.iter().find(|o| o.label.starts_with("Keep REF-A17")).unwrap().keep.clone();
+    b.store.borrow_mut().resolve_clinic_clash(&on_b[0].id, keep.as_ref(), now()).unwrap();
+    b.bridge.review(&mut b.store.borrow_mut(), &b.sync).unwrap();
+    settle(&mut [&mut a, &mut b], &server);
+    for d in [&a, &b] {
+        assert!(clashes(d).is_empty());
+        assert!(replaced(d).is_empty(), "{:?}", replaced(d));
+        let entries = d.store.borrow().clinic_entries().unwrap();
+        let state = |id: &str| entries.iter().find(|e| e.id == id).unwrap().state.clone();
+        assert_eq!(state(&e1.id), sachiva_core::clinic::EntryState::Booked { slot_id: s1.id.clone() });
+        assert_eq!(state(&e2.id), sachiva_core::clinic::EntryState::Waiting);
+    }
+    assert_eq!(b.store.borrow_mut().undo().unwrap().unwrap().label, "settle booking clash");
+}
+
+#[test]
+fn one_reference_booked_into_two_slots_clashes_on_both_devices_until_settled() {
+    let server = Mem::default();
+    let (mut a, mut b) = (Device::new(), Device::new());
+    let (s1, s2, e1, _) = clinic(&mut a, &mut b, &server);
+    a.store.borrow_mut().close_clinic_slot(&s1.id, s1.revision, Some(&e1.id), now(), &UTC).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    b.store.borrow_mut().close_clinic_slot(&s2.id, s2.revision, Some(&e1.id), now(), &UTC).unwrap();
+    settle(&mut [&mut a, &mut b], &server);
+    let on_a = clashes(&a);
+    assert_eq!(on_a.len(), 1, "{on_a:?}");
+    assert_eq!(clashes(&b).len(), 1);
+    assert_eq!(on_a[0].kind, sachiva_core::clinic::ClashKind::SharedEntry);
+    assert_eq!(on_a[0].slots.len(), 2);
+    let mut labels: Vec<&str> = on_a[0].options.iter().map(|o| o.label.as_str()).collect();
+    labels.sort();
+    assert_eq!(
+        labels,
+        [
+            "Keep REF-A17 at Mon 30 Nov, 11:00, reopen the Mon 30 Nov, 12:00 slot",
+            "Keep REF-A17 at Mon 30 Nov, 12:00, reopen the Mon 30 Nov, 11:00 slot"
+        ]
+    );
+    // Settled on a this time.
+    let keep = on_a[0].options[1].keep.clone();
+    a.store.borrow_mut().resolve_clinic_clash(&on_a[0].id, keep.as_ref(), now()).unwrap();
+    settle(&mut [&mut a, &mut b], &server);
+    for d in [&a, &b] {
+        assert!(clashes(d).is_empty());
+        assert!(replaced(d).is_empty());
+        let open = d
+            .store
+            .borrow()
+            .clinic_slots()
+            .unwrap()
+            .iter()
+            .filter(|s| s.state == sachiva_core::clinic::SlotState::Open)
+            .count();
+        assert_eq!(open, 1);
+    }
+}
+
+#[test]
+fn a_milestone_keeps_the_earliest_day_on_every_device() {
+    let server = Mem::default();
+    let (mut a, mut b) = (Device::new(), Device::new());
+    settle(&mut [&mut a, &mut b], &server);
+    let later = now() + SignedDuration::from_hours(48);
+    a.store.borrow_mut().log_done("Filled 14 of 16 ENT cancellation slots", &UTC, now()).unwrap();
+    // b reaches the same milestones later, and its write is the newer one.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    b.store.borrow_mut().log_done("Filled 3 of 4 ENT cancellation slots", &UTC, later).unwrap();
+    let first = |d: &Device| -> std::collections::BTreeMap<String, Timestamp> {
+        let s = d.store.borrow();
+        s.work_log_achievements(&UTC, later).unwrap().unlocked.into_iter().map(|m| (m.id, m.unlocked_at)).collect()
+    };
+    let mine = first(&a);
+    assert!(!mine.is_empty());
+    settle(&mut [&mut a, &mut b], &server);
+    settle(&mut [&mut a, &mut b], &server);
+    for d in [&a, &b] {
+        let got = first(d);
+        for (id, at) in &mine {
+            assert_eq!(got.get(id), Some(at), "never moved later");
+        }
+        assert!(replaced(d).iter().all(|r| r.kind != "Milestone"));
+    }
+}
+
+#[test]
+fn totals_two_devices_take_below_zero_show_as_zero_and_say_so() {
+    let server = Mem::default();
+    let (mut a, mut b) = (Device::new(), Device::new());
+    settle(&mut [&mut a, &mut b], &server);
+    let mut tally = Task::new("Calls", now());
+    tally.kind = Kind::Tally { unit: "calls".into() };
+    a.store.borrow_mut().save(&tally, now()).unwrap();
+    a.store.borrow_mut().add_count(&tally.id, 2, "", now()).unwrap();
+    settle(&mut [&mut a, &mut b], &server);
+    // Both correct the same mistake offline.
+    for d in [&a, &b] {
+        d.store.borrow_mut().add_count(&tally.id, -2, "Counted twice", now()).unwrap();
+    }
+    settle(&mut [&mut a, &mut b], &server);
+    for d in [&a, &b] {
+        let counts = d.store.borrow().counts_of(&tally.id).unwrap();
+        let p = sachiva_core::counts::progress(&tally, &counts, now(), &UTC).unwrap();
+        assert_eq!((p.today, p.done, p.disagree), (0, 0, true));
+    }
+}
+
+#[test]
+fn a_priority_level_lost_to_another_device_falls_back_to_the_default() {
+    let server = Mem::default();
+    let (mut a, mut b) = (Device::new(), Device::new());
+    settle(&mut [&mut a, &mut b], &server);
+    // a adds a level and uses it; b renames a level offline, later.
+    let mut config = a.store.borrow().priority_levels().unwrap();
+    let custom = "0193e4a0-0000-7000-8000-000000000001".to_string();
+    config.levels.push(sachiva_core::priority::PriorityLevel { id: custom.clone(), label: "Today".into() });
+    a.store.borrow_mut().save_priority_levels(config, now()).unwrap();
+    let mut t = Task::new("Chase referral letters", now());
+    t.importance = Importance::High;
+    t.priority_level = Some(custom.clone());
+    a.store.borrow_mut().save(&t, now()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let mut theirs = b.store.borrow().priority_levels().unwrap();
+    theirs.levels[0].label = "Can wait".into();
+    b.store.borrow_mut().save_priority_levels(theirs, now()).unwrap();
+    settle(&mut [&mut a, &mut b], &server);
+    for d in [&a, &b] {
+        let s = d.store.borrow();
+        let levels = s.priority_levels().unwrap();
+        assert!(levels.levels.iter().all(|l| l.id != custom));
+        let task = s.task(&t.id).unwrap();
+        assert_eq!(task.priority_level.as_deref(), Some(custom.as_str()), "no data change");
+        assert_eq!(levels.shown_id(&task), "high");
+        let d = sachiva_core::dashboard::build_with_levels(&s.tasks().unwrap(), now(), &UTC, 85, &levels);
+        assert_eq!(d.now.unwrap().task.id, t.id);
+    }
+    // a's list is in b's replaced list; restoring it brings the level back.
+    let r = replaced(&b).into_iter().find(|r| r.kind == "Priority levels").unwrap();
+    assert!(r.title.contains("Today"));
+    b.bridge.restore(&mut b.store.borrow_mut(), &b.sync, &r.table, &r.id, now()).unwrap();
+    settle(&mut [&mut a, &mut b], &server);
+    assert!(a.store.borrow().priority_levels().unwrap().levels.iter().any(|l| l.id == custom));
+}
+
+#[test]
+fn a_record_from_a_newer_sachiva_cannot_be_edited_here() {
+    let server = Mem::default();
+    let mut a = Device::new();
+    let t = Task::new("Order gloves", now());
+    a.store.borrow_mut().save(&t, now()).unwrap();
+    a.cycle(&server, true);
+    // A newer Sachiva (row format 2) changes the same job.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let mut newer = SyncStore::memory(tables()).unwrap();
+    let mut future = serde_json::to_value(Task { title: "Order gloves, size M".into(), ..t.clone() }).unwrap();
+    future["sharedWith"] = json!(["team"]);
+    newer.put(&table("task"), &t.id, raw(json!({"json": future.to_string(), "v": 2, "updated": 5}))).unwrap();
+    SyncEngine::new(&mut newer, server.clone(), DEK, OWNER).run().unwrap();
+    assert_eq!(a.cycle(&server, true).held, 1);
+    let edit = Task { notes: "Mine".into(), ..a.store.borrow().task(&t.id).unwrap() };
+    let refused = a.store.borrow_mut().save(&edit, now());
+    assert!(
+        matches!(&refused, Err(sachiva_core::store::Error::Invalid(m))
+            if m == "This item was changed by a newer Sachiva. Update this device to edit it."),
+        "{refused:?}"
+    );
+    assert!(a.store.borrow_mut().delete(&t.id, now()).is_err());
+    // Other records still save; after the update the held one applies and edits work.
+    a.store.borrow_mut().save(&Task::new("Scan letters", now()), now()).unwrap();
+    let mut a = a.restart("0.6.0", 2);
+    a.cycle(&server, false);
+    let mut here = a.store.borrow().task(&t.id).unwrap();
+    assert_eq!(here.title, "Order gloves, size M");
+    here.notes = "Mine".into();
+    a.store.borrow_mut().save(&here, now()).unwrap();
+}

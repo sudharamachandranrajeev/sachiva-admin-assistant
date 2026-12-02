@@ -372,6 +372,10 @@ pub struct SyncView {
     pending: i64,
     /// Records from other devices held back: made by a newer Sachiva.
     held: usize,
+    /// "Changes replaced on another device" waiting for Restore or Dismiss.
+    replaced: usize,
+    /// Booking clashes to settle.
+    clashes: usize,
 }
 
 fn view(app: &AppHandle, s: &mut SyncInner) -> CommandResult<SyncView> {
@@ -389,7 +393,68 @@ fn view(app: &AppHandle, s: &mut SyncInner) -> CommandResult<SyncView> {
         last_error: s.last_error.clone(),
         pending: store.pending().unwrap_or(0),
         held: open_bridge(app).and_then(|b| b.held().map_err(err)).map(|h| h.len()).unwrap_or(0),
+        replaced: replaced_list(app).map(|r| r.len()).unwrap_or(0),
+        clashes: app.state::<App>().with(|s| s.clinic_clashes()).map(|c| c.len()).unwrap_or(0),
     })
+}
+
+/// Whether this device has sync data at all (Sync was opened once).
+fn has_sync_data(app: &AppHandle) -> bool {
+    app.state::<App>().dir.join(SYNC_FILE).exists()
+}
+
+/// "this device", or "another device (3f2a)" for a device id.
+pub fn device_words(device: Option<&str>) -> String {
+    match device {
+        None => "this device".into(),
+        Some(d) => format!("another device ({})", d.get(..4).unwrap_or(d)),
+    }
+}
+
+/// Names the device that last wrote a record, for the clash card.
+pub fn writers(app: &AppHandle) -> impl Fn(&str, &str) -> String + use<> {
+    let store = if has_sync_data(app) { open_store(app).ok() } else { None };
+    move |entity, id| {
+        let by = store.as_ref().and_then(|s| Bridge::written_by(s, entity, id).ok().flatten());
+        device_words(by.as_deref())
+    }
+}
+
+/// After a local change that may settle a booking clash: tidy the kept
+/// edits it makes moot.
+pub fn reviewed(app: &AppHandle) {
+    if !has_sync_data(app) {
+        return;
+    }
+    let _ = (|| -> CommandResult<()> {
+        let store = open_store(app)?;
+        let bridge = open_bridge(app)?;
+        app.state::<App>().local(|s| bridge.review(s, &store)).map_err(err)
+    })();
+}
+
+/// Sync now, in the background, if signed in: after a clinic outcome, so
+/// another device offering the same slot hears of it at once.
+pub fn soon(app: &AppHandle) {
+    if !signed_in(app) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Ok(msg) = crate::share::message(&app) {
+            let _ = run(&app, &msg, false);
+        }
+    });
+}
+
+fn replaced_list(app: &AppHandle) -> CommandResult<Vec<bridge::Replaced>> {
+    if !has_sync_data(app) {
+        return Ok(vec![]);
+    }
+    let store = open_store(app)?;
+    let bridge = open_bridge(app)?;
+    let state = app.state::<App>();
+    state.local(|s| bridge.replaced(s, &store, &state.tz)).map_err(err)
 }
 
 async fn blocking<T: Send + 'static>(
@@ -550,6 +615,56 @@ pub async fn sync_cancel_join(app: AppHandle) -> CommandResult<()> {
     Ok(())
 }
 
+/// "Changes replaced on another device", newest first.
+#[tauri::command]
+pub async fn sync_replaced(app: AppHandle) -> CommandResult<Vec<bridge::Replaced>> {
+    blocking(app, replaced_list).await
+}
+
+/// Make a replaced change the current version on every device.
+#[tauri::command]
+pub async fn sync_restore_replaced(app: AppHandle, table: String, id: String) -> CommandResult<()> {
+    blocking(app, move |app| {
+        let store = open_store(app)?;
+        let bridge = open_bridge(app)?;
+        app.state::<App>().local(|s| bridge.restore(s, &store, &table, &id, Timestamp::now())).map_err(err)?;
+        drop((store, bridge));
+        crate::changed(app);
+        soon(app);
+        Ok(())
+    })
+    .await
+}
+
+/// Forget a replaced change: the newer one stays.
+#[tauri::command]
+pub async fn sync_dismiss_replaced(app: AppHandle, table: String, id: String) -> CommandResult<()> {
+    blocking(app, move |app| Bridge::dismiss(&open_store(app)?, &table, &id).map_err(err)).await
+}
+
+/// When the clinic fill screen opens: when this device last synced, after
+/// pulling first if signed in, so a slot just filled elsewhere shows.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pulled {
+    signed_in: bool,
+    last_sync: Option<String>,
+    last_error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn sync_pull(app: AppHandle) -> CommandResult<Pulled> {
+    blocking(app, |app| {
+        if !signed_in(app) {
+            return Ok(Pulled { signed_in: false, last_sync: None, last_error: None });
+        }
+        let result = run_now(app);
+        let last_sync = open_store(app)?.local_setting(LAST_SYNC).ok().flatten();
+        Ok(Pulled { signed_in: true, last_sync, last_error: result.err() })
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn sync_now(app: AppHandle) -> CommandResult<SyncView> {
     blocking(app, |app| {
@@ -571,7 +686,10 @@ pub async fn sync_sign_out(app: AppHandle) -> CommandResult<SyncView> {
         let mut s = sync_state(app)?;
         s.account(app)?.sign_out().map_err(err)?;
         // Changes made from now stay on this device.
-        let _ = app.state::<App>().local(|st| st.set_sync_enabled(false).map_err(store_err));
+        let _ = app.state::<App>().local(|st| {
+            st.set_sync_enabled(false).map_err(store_err)?;
+            st.set_held(&[]).map_err(store_err)
+        });
         store.reset().map_err(err)?;
         open_bridge(app)?.reset().map_err(err)?;
         s.ticket = None;
