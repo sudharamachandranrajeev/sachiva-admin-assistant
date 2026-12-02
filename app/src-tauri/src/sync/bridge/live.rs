@@ -14,7 +14,8 @@ use brahma_sync::{Account, MemorySecretStore};
 use sachiva_core::model::{Kind, Task};
 
 use crate::sync::testkit::{Device, UTC, now};
-use crate::sync::{APP, Pushed, push};
+use crate::sync::bridge::{device_names, put_device};
+use crate::sync::{APP, Pushed, push, server_devices};
 
 const EMAIL: &str = "sync-test@example.com";
 const PASSWORD: &str = "correct horse battery";
@@ -106,6 +107,8 @@ fn records_sync_through_a_local_brahma_server() {
     acc_a.sign_up(&server.url, EMAIL, PASSWORD, &server.setup, a.sync.device_id()).unwrap();
     let mut acc_b = Account::new(MemorySecretStore::default(), APP, "linux");
     acc_b.sign_in(&server.url, EMAIL, PASSWORD, b.sync.device_id()).unwrap();
+    put_device(&mut a.sync, "Ward laptop", "linux").unwrap();
+    put_device(&mut b.sync, "Android phone", "android").unwrap();
     sync(&mut acc_a, &mut a, true);
     sync(&mut acc_b, &mut b, true);
 
@@ -137,4 +140,13 @@ fn records_sync_through_a_local_brahma_server() {
     assert_eq!(a.store.borrow().counts_of(&tally.id).unwrap().iter().map(|c| c.delta).sum::<i64>(), 7);
     assert_eq!(a.store.borrow().trash().unwrap()[0].task.id, t.id);
     assert_eq!(a.records(), b.records());
+
+    // The server lists both devices; each knows the other's name.
+    for (acc, d) in [(&mut acc_a, &mut a), (&mut acc_b, &mut b)] {
+        let ids = server_devices(acc, &mut d.sync).unwrap();
+        assert!(ids.contains(&d.id()), "{ids:?}");
+        assert_eq!(ids.len(), 2, "{ids:?}");
+    }
+    assert_eq!(device_names(&a.sync).unwrap().get(&b.id()).map(String::as_str), Some("Android phone"));
+    assert_eq!(device_names(&b.sync).unwrap().get(&a.id()).map(String::as_str), Some("Ward laptop"));
 }
