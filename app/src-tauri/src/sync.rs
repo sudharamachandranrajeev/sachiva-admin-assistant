@@ -19,7 +19,7 @@
 //! (the server's device list has ids only).
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use brahma_sync::links::BrahmaLink;
 use brahma_sync::pairing::JoinTicket;
@@ -777,8 +777,10 @@ pub fn start(app: &AppHandle) {
     });
 }
 
-/// Before quitting: send what waits, for at most `limit`.
-pub fn flush_before_exit(app: &AppHandle, limit: Duration) {
+/// Before quitting from the tray: send what waits, for at most `limit`.
+/// Android has no tray; it sends when the app is suspended.
+#[cfg(desktop)]
+pub fn flush_before_exit(app: &AppHandle, limit: std::time::Duration) {
     if !signed_in(app) {
         return;
     }
