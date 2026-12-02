@@ -474,6 +474,31 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Pairing links the system opens Sachiva with: at start and while it runs.
+fn links(app: &AppHandle) {
+    use tauri_plugin_deep_link::DeepLinkExt;
+    // An AppImage or the Windows portable zip has no installer to tell the
+    // system about `sachiva://`; register it from here. Installed packages
+    // (NSIS, the Arch package, .deb) declare it themselves.
+    #[cfg(desktop)]
+    if matches!(update::install_kind(), update::InstallKind::AppImage | update::InstallKind::Portable) {
+        let _ = app.deep_link().register_all();
+    }
+    if let Ok(Some(urls)) = app.deep_link().get_current()
+        && let Some(url) = urls.first()
+    {
+        sync::opened(app, url.as_str());
+    }
+    let handle = app.clone();
+    app.deep_link().on_open_url(move |event| {
+        if let Some(url) = event.urls().first() {
+            sync::opened(&handle, url.as_str());
+            #[cfg(desktop)]
+            show(&handle);
+        }
+    });
+}
+
 #[cfg(desktop)]
 fn show(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
@@ -505,6 +530,10 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_sachiva_device::init())
+        // `sachiva://pair` links: a phone's camera scanning the Add a device
+        // code, or a clicked link. On computers a second start hands its
+        // link to the running Sachiva (single instance, above).
+        .plugin(tauri_plugin_deep_link::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -517,6 +546,8 @@ pub fn run() {
             let tz = TimeZone::try_system().unwrap_or(TimeZone::UTC);
             app.manage(ai::AiState::default());
             app.manage(sync::Sync::default());
+            app.manage(sync::Opened::default());
+            links(app.handle());
             app.manage(App {
                 inner: Mutex::new(Inner { store: None, key: None, key_storage: None, problem: None, notice: None }),
                 dir,
@@ -661,6 +692,11 @@ pub fn run() {
             sync::sync_check,
             sync::sync_rename_device,
             sync::sync_open_tailscale,
+            sync::sync_add_device,
+            sync::sync_add_device_check,
+            sync::sync_add_device_answer,
+            sync::sync_add_device_close,
+            sync::sync_opened_link,
             this_device,
             clinic::clinic_clashes,
             clinic::resolve_clinic_clash,

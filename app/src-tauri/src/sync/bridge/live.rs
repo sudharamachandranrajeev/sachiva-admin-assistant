@@ -14,6 +14,7 @@ use brahma_sync::{Account, MemorySecretStore};
 use sachiva_core::model::{Kind, Task};
 
 use crate::sync::bridge::{device_names, put_device};
+use crate::sync::pairing::{self, DENIED, EXPIRED, Joining, Offer, Step, pair_link};
 use crate::sync::testkit::{Device, UTC, now};
 use crate::sync::{APP, Pushed, push, server_devices};
 
@@ -149,4 +150,120 @@ fn records_sync_through_a_local_brahma_server() {
     }
     assert_eq!(device_names(&a.sync).unwrap().get(&b.id()).map(String::as_str), Some("Android phone"));
     assert_eq!(device_names(&b.sync).unwrap().get(&a.id()).map(String::as_str), Some("Ward laptop"));
+}
+
+/// One look from the new device: None while the other has not answered.
+fn wait_for_grant(
+    acc: &Account<MemorySecretStore>,
+    joining: &Joining,
+) -> Result<Option<brahma_sync::pairing::PairingGrant>, brahma_sync::SyncError> {
+    joining.check(acc, Instant::now())
+}
+
+#[test]
+#[ignore = "needs a local Brahma server and loopback allowed; run with --ignored"]
+fn a_device_joins_by_pairing_through_a_local_brahma_server() {
+    let Some(home) = home_ts() else {
+        eprintln!("skipped: needs Node 24+ and BRAHMA_SERVER_TS");
+        return;
+    };
+    let server = start(&home);
+    let mut a = Device::new();
+    let mut acc_a = Account::new(MemorySecretStore::default(), APP, "linux");
+    acc_a.sign_up(&server.url, EMAIL, PASSWORD, &server.setup, a.sync.device_id()).unwrap();
+    put_device(&mut a.sync, "Ward laptop", "linux").unwrap();
+    sync(&mut acc_a, &mut a, true);
+    {
+        let mut s = a.store.borrow_mut();
+        s.save(&Task::new("Book interpreter", now()), now()).unwrap();
+        s.log_done("Filled 14 of 16 ENT cancellation slots", &UTC, now()).unwrap();
+    }
+    sync(&mut acc_a, &mut a, false);
+
+    // A shows a code; B opens its link (as the phone's camera would).
+    let mut offer = Offer::start(&mut acc_a, pairing::LIFETIME, Instant::now()).unwrap();
+    let text = offer.link.to_string();
+    assert!(text.starts_with("sachiva://pair?"), "{text}");
+    assert!(!pairing::qr_svg(&text).unwrap().is_empty());
+    let link = pair_link(&text).unwrap();
+    assert_eq!(offer.check(&mut acc_a, Instant::now()), &Step::Showing, "nobody asked yet");
+
+    let mut b = Device::new();
+    let mut acc_b = Account::new(MemorySecretStore::default(), APP, "android");
+    let joining = Joining::start(&mut acc_b, &link, "Pixel 8", pairing::LIFETIME, Instant::now()).unwrap();
+    assert!(wait_for_grant(&acc_b, &joining).unwrap().is_none(), "waiting for A");
+
+    // Both show the same code; A allows.
+    let Step::Asked { name, code } = offer.check(&mut acc_a, Instant::now()).clone() else {
+        panic!("A should be asked: {:?}", offer.step)
+    };
+    assert_eq!(name, "“Pixel 8” (Android)");
+    assert_eq!(code, joining.ticket.code);
+    assert!(matches!(offer.allow(&mut acc_a, Instant::now()).unwrap(), Step::Finishing { .. }));
+    assert!(matches!(offer.check(&mut acc_a, Instant::now()), Step::Finishing { .. }), "B has not taken its keys yet");
+
+    // B takes its keys, signs in and gets A's records: it had none, so no
+    // Merge question.
+    let grant = wait_for_grant(&acc_b, &joining).unwrap().expect("A allowed");
+    acc_b.join(&joining.ticket, &grant, b.sync.device_id()).unwrap();
+    assert!(acc_b.signed_in().unwrap());
+    put_device(&mut b.sync, "Pixel 8", "android").unwrap();
+    let c = sync(&mut acc_b, &mut b, true);
+    assert!(c.synced && c.applied >= 2, "{c:?}");
+    assert_eq!(b.records(), a.records());
+    assert!(matches!(offer.check(&mut acc_a, Instant::now()), Step::Done { .. }));
+    sync(&mut acc_a, &mut a, true);
+    assert_eq!(device_names(&a.sync).unwrap().get(&b.id()).map(String::as_str), Some("Pixel 8"));
+
+    // The link cannot be used twice.
+    let mut acc_c = Account::new(MemorySecretStore::default(), APP, "windows");
+    let reused = Joining::start(&mut acc_c, &link, "Spare", pairing::LIFETIME, Instant::now()).err().unwrap();
+    assert!(reused.to_string().contains("expired or was already used"), "{reused}");
+    // A signed-in device cannot join again.
+    let again = Joining::start(&mut acc_b, &link, "Pixel 8", pairing::LIFETIME, Instant::now()).err().unwrap();
+    assert!(again.to_string().contains("already syncs"), "{again}");
+
+    // Deny: C asks, A denies, C is told and the code is gone.
+    let mut offer = Offer::start(&mut acc_a, pairing::LIFETIME, Instant::now()).unwrap();
+    let link = pair_link(&offer.link.to_string()).unwrap();
+    let joining = Joining::start(&mut acc_c, &link, "Spare", pairing::LIFETIME, Instant::now()).unwrap();
+    assert!(matches!(offer.check(&mut acc_a, Instant::now()), Step::Asked { .. }));
+    assert_eq!(offer.deny(&mut acc_a), &Step::Ended { message: DENIED.into() });
+    let denied = wait_for_grant(&acc_c, &joining).err().unwrap();
+    assert!(denied.to_string().contains("declined"), "{denied}");
+    assert!(offer.allow(&mut acc_a, Instant::now()).is_err(), "nothing left to allow");
+    assert!(!acc_c.signed_in().unwrap());
+
+    // Expiry (a short lifetime for the test): A's code runs out and is
+    // withdrawn; the link then fails cleanly on a new device.
+    let mut offer = Offer::start(&mut acc_a, Duration::from_millis(300), Instant::now()).unwrap();
+    let link = pair_link(&offer.link.to_string()).unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(offer.check(&mut acc_a, Instant::now()), &Step::Ended { message: EXPIRED.into() });
+    let late = Joining::start(&mut acc_c, &link, "Spare", pairing::LIFETIME, Instant::now()).err().unwrap();
+    assert!(late.to_string().contains("expired"), "{late}");
+
+    // The new device's own clock: asked in time, but nobody allowed it.
+    let mut offer = Offer::start(&mut acc_a, pairing::LIFETIME, Instant::now()).unwrap();
+    let link = pair_link(&offer.link.to_string()).unwrap();
+    let joining = Joining::start(&mut acc_c, &link, "Spare", Duration::from_millis(300), Instant::now()).unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    let ran_out = wait_for_grant(&acc_c, &joining).err().unwrap();
+    assert_eq!(ran_out.to_string(), pairing::JOIN_EXPIRED);
+    offer.cancel(&mut acc_a);
+    assert!(acc_a.pairing_finished(&offer.link).unwrap(), "cancel withdrew it");
+
+    // A device that already holds records joins, then waits for Merge or
+    // Use the account's data.
+    let mut d = Device::new();
+    d.store.borrow_mut().save(&Task::new("Order gloves", now()), now()).unwrap();
+    let mut acc_d = Account::new(MemorySecretStore::default(), APP, "linux");
+    let mut offer = Offer::start(&mut acc_a, pairing::LIFETIME, Instant::now()).unwrap();
+    let link = pair_link(&offer.link.to_string()).unwrap();
+    let joining = Joining::start(&mut acc_d, &link, "Home desk", pairing::LIFETIME, Instant::now()).unwrap();
+    offer.check(&mut acc_a, Instant::now());
+    offer.allow(&mut acc_a, Instant::now()).unwrap();
+    let grant = wait_for_grant(&acc_d, &joining).unwrap().unwrap();
+    acc_d.join(&joining.ticket, &grant, d.sync.device_id()).unwrap();
+    assert_eq!(sync(&mut acc_d, &mut d, true).pushed, Pushed::NeedsChoice);
 }

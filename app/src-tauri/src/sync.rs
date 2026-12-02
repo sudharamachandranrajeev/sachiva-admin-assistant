@@ -22,7 +22,6 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Instant;
 
 use brahma_sync::links::BrahmaLink;
-use brahma_sync::pairing::JoinTicket;
 use brahma_sync::{Account, SecretStore, SyncError, SyncStore, Tables};
 use sachiva_core::jiff::Timestamp;
 use sachiva_core::rusqlite::{Connection, OptionalExtension, params};
@@ -38,6 +37,7 @@ use crate::{App, CommandResult, err};
 
 pub mod bridge;
 pub mod cadence;
+pub mod pairing;
 
 use bridge::{Bridge, Staged};
 use cadence::{Cadence, Outcome, Run};
@@ -351,7 +351,9 @@ pub struct Sync {
 struct SyncInner {
     account: Option<DeviceAccount>,
     /// Waiting for the other device to approve a join.
-    ticket: Option<JoinTicket>,
+    joining: Option<pairing::Joining>,
+    /// Add a device: the code this device shows, and its QR code.
+    offer: Option<Shown>,
     /// Signed in, but the vault needs the recovery key once.
     needs_recovery: bool,
     last_error: Option<String>,
@@ -567,7 +569,7 @@ fn view(app: &AppHandle, s: &mut SyncInner) -> CommandResult<SyncView> {
         server,
         email: session.map(|x| x.email),
         needs_recovery: s.needs_recovery,
-        join_code: s.ticket.as_ref().map(|t| t.code.clone()),
+        join_code: s.joining.as_ref().map(|j| j.ticket.code.clone()),
         last_sync: store.local_setting(LAST_SYNC).ok().flatten(),
         last_error: s.last_error.clone(),
         // Staged changes stay in the store's queue until the server holds
@@ -861,7 +863,7 @@ pub async fn sync_sign_in(app: AppHandle, server: String, email: String, passwor
     blocking(app, move |app| {
         let store = open_store(app)?;
         let mut s = sync_state(app)?;
-        s.ticket = None;
+        s.joining = None;
         match s.account(app)?.sign_in(&server, &email, &password, store.device_id()) {
             Ok(()) => s.needs_recovery = false,
             Err(SyncError::RecoveryKeyNeeded) => s.needs_recovery = true,
@@ -916,8 +918,9 @@ pub async fn sync_link(app: AppHandle, link: String) -> CommandResult<LinkDone> 
             }
             BrahmaLink::Pair(p) => {
                 let name = this_name(app);
-                let ticket = s.account(app)?.request_join(&p, &name).map_err(err)?;
-                s.ticket = Some(ticket);
+                let joining = pairing::Joining::start(s.account(app)?, &p, &name, pairing::LIFETIME, Instant::now())
+                    .map_err(err)?;
+                s.joining = Some(joining);
                 ("pair", None)
             }
             BrahmaLink::Setup { server, .. } => ("setup", Some(brahma_sync::links::server_text(&server))),
@@ -934,15 +937,17 @@ pub async fn sync_join_check(app: AppHandle) -> CommandResult<SyncView> {
     blocking(app, |app| {
         let store = open_store(app)?;
         let mut s = sync_state(app)?;
-        let Some(ticket) = s.ticket.take() else { return view(app, &mut s) };
-        match s.account(app)?.join_grant(&ticket) {
+        let Some(joining) = s.joining.take() else { return view(app, &mut s) };
+        match joining.check(s.account(app)?, Instant::now()) {
             Ok(Some(grant)) => {
-                s.account(app)?.join(&ticket, &grant, store.device_id()).map_err(err)?;
+                s.account(app)?.join(&joining.ticket, &grant, store.device_id()).map_err(err)?;
                 drop((s, store));
+                // Runs the first sync, or leaves the Merge / Use the
+                // account's data choice when this device holds records.
                 let _ = run_now(app);
                 return view(app, &mut *sync_state(app)?);
             }
-            Ok(None) => s.ticket = Some(ticket),
+            Ok(None) => s.joining = Some(joining),
             Err(e) => return Err(e.to_string()),
         }
         drop(store);
@@ -953,8 +958,162 @@ pub async fn sync_join_check(app: AppHandle) -> CommandResult<SyncView> {
 
 #[tauri::command]
 pub async fn sync_cancel_join(app: AppHandle) -> CommandResult<()> {
-    sync_state(&app)?.ticket = None;
+    sync_state(&app)?.joining = None;
     Ok(())
+}
+
+// ---- Add a device ----
+
+/// An offer and what the page shows for it.
+struct Shown {
+    offer: pairing::Offer,
+    link: String,
+    qr: String,
+}
+
+/// The Add a device box.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OfferView {
+    /// The pairing link, for Copy link.
+    link: String,
+    /// The link as an SVG QR code.
+    qr: String,
+    /// Seconds until the code runs out.
+    seconds_left: u64,
+    #[serde(flatten)]
+    step: pairing::Step,
+}
+
+fn offer_view(o: &Shown) -> OfferView {
+    OfferView {
+        link: o.link.clone(),
+        qr: o.qr.clone(),
+        seconds_left: o.offer.left(Instant::now()).as_secs(),
+        step: o.offer.step.clone(),
+    }
+}
+
+fn no_offer() -> String {
+    "Add a device was closed. Start it again.".into()
+}
+
+/// Show a new code (withdrawing any earlier one).
+#[tauri::command]
+pub async fn sync_add_device(app: AppHandle) -> CommandResult<OfferView> {
+    blocking(app, |app| {
+        let mut s = sync_state(app)?;
+        if let Some(mut old) = s.offer.take() {
+            old.offer.cancel(s.account(app)?);
+        }
+        let offer = pairing::Offer::start(s.account(app)?, pairing::LIFETIME, Instant::now()).map_err(err)?;
+        let link = offer.link.to_string();
+        let qr = pairing::qr_svg(&link)?;
+        let shown = Shown { offer, link, qr };
+        let v = offer_view(&shown);
+        s.offer = Some(shown);
+        Ok(v)
+    })
+    .await
+}
+
+/// Look again: has a device asked, or finished joining?
+#[tauri::command]
+pub async fn sync_add_device_check(app: AppHandle) -> CommandResult<OfferView> {
+    blocking(app, |app| {
+        let mut s = sync_state(app)?;
+        let mut o = s.offer.take().ok_or_else(no_offer)?;
+        let was_done = matches!(o.offer.step, pairing::Step::Done { .. });
+        o.offer.check(s.account(app)?, Instant::now());
+        let done = !was_done && matches!(o.offer.step, pairing::Step::Done { .. });
+        let v = offer_view(&o);
+        s.offer = Some(o);
+        drop(s);
+        if done {
+            // The new device has synced its name: fetch it for the list.
+            soon(app);
+        }
+        Ok(v)
+    })
+    .await
+}
+
+/// Allow or Deny the device that asked.
+#[tauri::command]
+pub async fn sync_add_device_answer(app: AppHandle, allow: bool) -> CommandResult<OfferView> {
+    blocking(app, move |app| {
+        let mut s = sync_state(app)?;
+        let mut o = s.offer.take().ok_or_else(no_offer)?;
+        let result = if allow {
+            o.offer.allow(s.account(app)?, Instant::now()).map(drop).map_err(err)
+        } else {
+            o.offer.deny(s.account(app)?);
+            Ok(())
+        };
+        let allowed = matches!(o.offer.step, pairing::Step::Finishing { .. });
+        let v = offer_view(&o);
+        s.offer = Some(o);
+        result?;
+        if allowed {
+            // Another device shares this data from now: "Remind on this
+            // device" counts at once, before the next sync confirms it.
+            OTHERS.store(2, std::sync::atomic::Ordering::Relaxed);
+        }
+        Ok(v)
+    })
+    .await
+}
+
+/// Close Add a device: the code is withdrawn unless a device already has
+/// its keys.
+#[tauri::command]
+pub async fn sync_add_device_close(app: AppHandle) -> CommandResult<()> {
+    blocking(app, |app| {
+        let mut s = sync_state(app)?;
+        if let Some(mut o) = s.offer.take() {
+            o.offer.cancel(s.account(app)?);
+        }
+        Ok(())
+    })
+    .await
+}
+
+// ---- Links the system opens Sachiva with ----
+
+/// A pairing link the system opened Sachiva with (a phone's camera, or a
+/// clicked `sachiva://pair` link), until the page takes it.
+#[derive(Default)]
+pub struct Opened(Mutex<Option<Result<String, String>>>);
+
+/// Keep a link the system handed over and tell the page. Only
+/// `sachiva://pair` links are kept; anything else becomes a plain message.
+pub fn opened(app: &AppHandle, url: &str) {
+    let found = pairing::pair_link(url).map(|_| url.trim().to_string());
+    if let Some(o) = app.try_state::<Opened>()
+        && let Ok(mut slot) = o.0.lock()
+    {
+        *slot = Some(found);
+    }
+    let _ = app.emit("pair-link", ());
+}
+
+/// What the page does with an opened link.
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedLink {
+    link: Option<String>,
+    error: Option<String>,
+}
+
+/// The pairing link the system opened Sachiva with, once.
+#[tauri::command]
+pub async fn sync_opened_link(state: tauri::State<'_, Opened>) -> CommandResult<OpenedLink> {
+    let taken = state.0.lock().map_err(err)?.take();
+    Ok(match taken {
+        Some(Ok(link)) => OpenedLink { link: Some(link), error: None },
+        Some(Err(e)) => OpenedLink { link: None, error: Some(e) },
+        None => OpenedLink::default(),
+    })
 }
 
 /// The first sync on a device that already has records: Merge, or Use the
@@ -1220,6 +1379,9 @@ pub async fn sync_sign_out(app: AppHandle) -> CommandResult<SyncView> {
     blocking(app, |app| {
         let mut store = open_store(app)?;
         let mut s = sync_state(app)?;
+        if let Some(mut o) = s.offer.take() {
+            o.offer.cancel(s.account(app)?);
+        }
         s.account(app)?.sign_out().map_err(err)?;
         // Changes made from now stay on this device.
         let _ = app.state::<App>().local(|st| {
@@ -1228,7 +1390,7 @@ pub async fn sync_sign_out(app: AppHandle) -> CommandResult<SyncView> {
         });
         store.reset().map_err(err)?;
         open_bridge(app)?.reset().map_err(err)?;
-        s.ticket = None;
+        s.joining = None;
         s.needs_recovery = false;
         s.last_error = None;
         OTHERS.store(1, std::sync::atomic::Ordering::Relaxed);

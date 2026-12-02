@@ -51,6 +51,22 @@
       "windows": {
         "installMode": "passive"
       }
+    },
+    "deep-link": {
+      "mobile": [
+        {
+          "scheme": [
+            "sachiva"
+          ],
+          "host": "pair",
+          "appLink": false
+        }
+      ],
+      "desktop": {
+        "schemes": [
+          "sachiva"
+        ]
+      }
     }
   }
 }
