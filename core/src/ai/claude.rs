@@ -335,7 +335,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"","structu
     fn json_in_the_text_is_used_when_there_is_no_structured_output() {
         let (_dir, exe) = fake(
             r#"cat > /dev/null
-echo '{"type":"result","subtype":"success","is_error":false,"result":"```json\n{\"questions\":[]}\n```"}'"#,
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"```json\n{\"questions\":[]}\n```"}'"#,
         );
         let v = ask(&exe, &prompt(), false, Duration::from_secs(20), &no_stop()).unwrap();
         assert_eq!(v, serde_json::json!({"questions": []}));
