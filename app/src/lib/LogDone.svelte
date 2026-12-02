@@ -15,6 +15,9 @@
   import { app } from './state.svelte'
   import { amount } from './workLog'
 
+  /** On the Dashboard: show how many "Add to log?" suggestions wait. */
+  let { showOffers = false }: { showOffers?: boolean } = $props()
+
   // One line about something finished. Enter saves it; the reading happens
   // after the save and never stops it. Text that may identify a patient is
   // held until the user chooses to mask it, keep it, or edit it.
@@ -23,6 +26,13 @@
   let held = $state(false)
   let busy = $state(false)
   let input: HTMLInputElement
+  let offers = $state(0)
+
+  $effect(() => {
+    if (!showOffers) return
+    void app.version
+    api.workLogOffers().then((o) => (offers = o.length)).catch(() => {})
+  })
 
   $effect(() => {
     const t = text
@@ -90,6 +100,11 @@
     </div>
   {/if}
   <p class="muted hint">Press Enter to log it. Sachiva reads it on this device; you can fix anything in Work log.</p>
+  {#if showOffers && offers}
+    <button class="link" onclick={() => (app.view = 'worklog')}>
+      {offers} finished {offers === 1 ? 'thing' : 'things'} to add to your log
+    </button>
+  {/if}
 </section>
 
 <style>
@@ -107,4 +122,18 @@
   }
   .check p { margin: 8px 0 0; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .link {
+    margin-top: 8px;
+    padding: 6px 0;
+    min-height: 32px;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
 </style>

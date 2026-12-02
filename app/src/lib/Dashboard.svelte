@@ -129,7 +129,7 @@
       </div>
     {/if}
 
-    <LogDone />
+    <LogDone showOffers />
     <Focus />
     <Counters counters={app.counters} />
     <ClinicSummary />

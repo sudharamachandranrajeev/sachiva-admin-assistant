@@ -1,7 +1,9 @@
 // Screenshot harness: fakes the Rust side with demo.json (from export/examples/demo.rs).
 // Synthetic data only. Hash options: view, edit, capture, report (performance,
 // waiting; with view=reports), theme, platform, mode
-// (ok, locked, first, setup), update (an update is waiting), kind (install kind).
+// (ok, locked, first, setup), update (an update is waiting), kind (install kind),
+// logsearch (words typed into the Work log search), offerheld (Add a suggestion
+// the checker stops), nooffers (no "Add to log?" suggestions).
 import { mockIPC } from '@tauri-apps/api/mocks'
 import demo from './demo.json'
 
@@ -40,6 +42,82 @@ const workLog = [
     unit: 'interpreters', competencies: ['prioritising', 'service', 'values'], ksf: ['core1', 'ik1', 'g5'], confidence: 85 }),
   logEntry(4, '2026-11-02', 'Sorted 4 post bags', { activity: 'procurement', verb: 'sort', quantity: 4, unit: 'bags', learned: true,
     competencies: ['accuracy', 'systems'], ksf: ['g3'] }, { userFixed: ['activity', 'unit'] }),
+  logEntry(5, '2026-10-30', 'Validated 40 RTT pathways on the ortho waiting list', { activity: 'waiting_list', verb: 'validate', quantity: 40,
+    unit: 'pathways', competencies: ['accuracy', 'systems'], ksf: ['core5', 'ik1', 'ik2'] }),
+  logEntry(6, '2026-10-29', 'Filled 6 cancelled slots in “ENT Clinic A”', { activity: 'cancellation_slots', verb: 'fill', quantity: 6,
+    unit: 'cancellation slots', competencies: ['prioritising', 'pressure', 'service'], ksf: ['core4', 'g5'] },
+    { userFixed: ['day'], source: { kind: 'clinicSlots', id: 'slots:demo:2026-10-29', items: [] } }),
+  logEntry(7, '2026-10-28', 'Trained 2 new starters on the booking system', { activity: 'supporting_colleagues', verb: 'train', quantity: 2,
+    unit: 'colleagues', competencies: ['supporting', 'teamwork'], ksf: ['core2', 'g6'] }),
+  logEntry(8, '2026-10-20', 'Typed 20 clinic letters', { activity: 'correspondence', verb: 'type', quantity: 20, unit: 'letters',
+    competencies: ['accuracy'], ksf: ['ik1'] }, { archived: true }),
+]
+// The Work log page's weeks, totals and suggestions, worked out here the way
+// core does it, so filters and search behave in screenshots.
+const weekOf = (day: string) => {
+  const d = new Date(`${day}T12:00:00Z`)
+  const monday = new Date(d)
+  monday.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7))
+  const thursday = new Date(monday)
+  thursday.setUTCDate(monday.getUTCDate() + 3)
+  const jan1 = Date.UTC(thursday.getUTCFullYear(), 0, 1)
+  const week = Math.floor((thursday.getTime() - jan1) / 86_400_000 / 7) + 1
+  return { start: monday.toISOString().slice(0, 10), week, year: thursday.getUTCFullYear(), monday }
+}
+const clauses = (e: any) => (e.archived ? [] : [e.reading, ...e.reading.more].filter((r: any) => !r.negated))
+const tally = (entries: any[]) => {
+  const by = new Map<string, any>()
+  for (const e of entries) for (const r of clauses(e)) {
+    const key = `${r.activity}|${r.unit ?? ''}`
+    const t = by.get(key) ?? { activity: r.activity, unit: r.unit, amount: 0, counted: 0, times: 0 }
+    if (r.quantity != null && r.unit !== '%') { t.amount += r.quantity; t.counted++ } else t.times++
+    by.set(key, t)
+  }
+  return [...by.values()].sort((a, b) => b.amount - a.amount || b.times - a.times)
+}
+const short = (d: Date) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+const timeline = (f: any) => {
+  const words = (f.text ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+  const all = (e: any) => [e.reading, ...e.reading.more]
+  const keep = workLog.filter((e: any) => (f.archived || !e.archived)
+    && words.every((w: string) => e.text.toLowerCase().includes(w))
+    && (!f.activity || all(e).some((r: any) => r.activity === f.activity))
+    && (!f.competency || all(e).some((r: any) => r.competencies.includes(f.competency)))
+    && (!f.ksf || all(e).some((r: any) => r.ksf.includes(f.ksf)))
+    && (!f.month || e.day.startsWith(f.month)))
+  const weeks = new Map<string, any>()
+  for (const e of keep) {
+    const w = weekOf(e.day)
+    const end = new Date(w.monday)
+    end.setUTCDate(end.getUTCDate() + 6)
+    const g = weeks.get(w.start) ?? { year: w.year, week: w.week, start: w.start, end: end.toISOString().slice(0, 10),
+      label: `Week ${w.week}, ${w.year}`, dates: `${short(w.monday)} to ${short(end)} ${end.getUTCFullYear()}`, entries: [] }
+    g.entries.push(e)
+    weeks.set(w.start, g)
+  }
+  return [...weeks.values()].sort((a, b) => b.start.localeCompare(a.start)).map((w) => ({ ...w, tallies: tally(w.entries) }))
+}
+const logTotals = [
+  { period: 'week', start: '2026-11-02', end: '2026-11-08', label: 'w/c 2 Nov 2026', entries: 3, tallies: tally(workLog.slice(0, 4)) },
+  { period: 'month', start: '2026-11-01', end: '2026-11-30', label: 'Nov 2026', entries: 3, tallies: tally(workLog.slice(0, 4)) },
+  { period: 'year', start: '2026-01-01', end: '2026-12-31', label: '2026', entries: 6, tallies: tally(workLog) },
+]
+let logOffers = p.get('nooffers') ? [] : [
+  { id: 'task:0192f0c4-0000-7000-8000-000000000041', kind: 'task', day: '2026-11-04', at: '2026-11-04T15:00:00Z',
+    text: 'Chase POs for dressings', items: ['task:0192f0c4-0000-7000-8000-000000000041'],
+    reading: reading({ activity: 'chasing', verb: 'chase', unit: 'purchase orders' }) },
+  { id: `slots:${demo.waitlists[0].id}:2026-11-04`, kind: 'clinicSlots', day: '2026-11-04', at: '2026-11-04T11:00:00Z',
+    text: 'Filled 2 cancelled slots in “ENT Clinic A”', items: ['slot:a', 'slot:b'],
+    reading: reading({ activity: 'cancellation_slots', verb: 'fill', quantity: 2, unit: 'cancellation slots' }) },
+  { id: 'focus:t9:2026-11-03', kind: 'focus', day: '2026-11-03', at: '2026-11-03T14:20:00Z',
+    text: 'Spent 1 hour 20 minutes focused on “Validate the ortho list”', items: ['focus:f1'],
+    reading: reading({ activity: 'waiting_list', verb: 'spend', unit: 'waiting lists' }) },
+  { id: 'task:0192f0c4-0000-7000-8000-000000000042', kind: 'task', day: '2026-11-03', at: '2026-11-03T10:00:00Z',
+    text: 'Rebooked Mrs Smith into the 2pm slot', items: ['task:0192f0c4-0000-7000-8000-000000000042'],
+    reading: reading({ activity: 'booking', verb: 'rebook', unit: 'slots' }) },
+  { id: 'task:0192f0c4-0000-7000-8000-000000000022', kind: 'procurement', day: '2026-11-02', at: '2026-11-02T12:00:00Z',
+    text: 'Received all 20 items on order: Sterile packs', items: ['task:0192f0c4-0000-7000-8000-000000000022'],
+    reading: reading({ activity: 'procurement', verb: 'receive', quantity: 20, unit: 'items' }) },
 ]
 const logCatalogue = {
   activities: [['booking', 'Booking'], ['cancellation_slots', 'Cancelled slots'], ['waiting_list', 'Waiting list and RTT'], ['chasing', 'Chasing'],
@@ -71,6 +149,17 @@ mockIPC((cmd, args: any) => {
     case 'work_log': return workLog
     case 'work_log_catalogue': return logCatalogue
     case 'log_done': return { entry: workLog[0], findings: [] }
+    case 'work_log_totals': return logTotals
+    case 'work_log_timeline': return timeline(args.filter)
+    case 'work_log_offers': return logOffers
+    case 'add_work_log_offer': {
+      const o = logOffers.find((x: any) => x.id === args.id)
+      if (o?.text.includes('Mrs') && args.choice === 'check')
+        return { entry: null, findings: [{ kind: 'name', start: 9, end: 18, text: 'Mrs Smith', message: 'This looks like a name.' }] }
+      logOffers = logOffers.filter((x: any) => x.id !== args.id)
+      return { entry: workLog[0], findings: [] }
+    }
+    case 'dismiss_work_log_offer': logOffers = logOffers.filter((x: any) => x.id !== args.id); return null
     case 'priority_levels': return { revision: 0, levels: [{id:'low',label:'Low'},{id:'normal',label:'Normal'},{id:'high',label:'High'},{id:'veryHigh',label:'Very high'},{id:'extremelyHigh',label:'Extremely high'}] }
     case 'suggest_priority': return null
     case 'set_importance': return null
@@ -124,6 +213,17 @@ if (p.get('edit')) {
   app.editing = { task: t as any, isNew: false }
 }
 if (p.get('capture')) app.capturing = true
+if (p.get('logsearch')) {
+  await new Promise((r) => setTimeout(r, 200))
+  const input = document.querySelector<HTMLInputElement>('input[type="search"]')
+  if (input) { input.value = p.get('logsearch')!; input.dispatchEvent(new Event('input', { bubbles: true })) }
+  await new Promise((r) => setTimeout(r, 400))
+}
+if (p.get('offerheld')) {
+  await new Promise((r) => setTimeout(r, 200))
+  const li = [...document.querySelectorAll('.offers li')].find((x) => x.textContent?.includes('Mrs'))
+  li?.querySelector<HTMLButtonElement>('button.p')?.click()
+}
 if (p.get('priorities')) app.managingPriorities = true
 if (p.get('calendar')) {
   app.importingCalendar = true
