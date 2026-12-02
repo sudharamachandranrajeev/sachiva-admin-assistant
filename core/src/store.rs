@@ -26,6 +26,7 @@ pub mod priority_levels;
 mod records;
 pub mod review;
 mod share;
+pub mod sync;
 mod work;
 mod worklog;
 
@@ -85,6 +86,32 @@ pub struct Summary {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// Triggers that put a changed row of each synced table in `sync_queue`, as
+/// (entity, id), in the same transaction as the change. Nothing is queued
+/// while sync is off or while a change from another device is applied.
+macro_rules! queue_triggers {
+    ($($table:literal => $entity:literal, $id:literal;)*) => {
+        concat!($(
+            "CREATE TRIGGER sync_", $table, "_insert AFTER INSERT ON ", $table,
+            " WHEN (SELECT enabled = 1 AND applying = 0 FROM sync_state) BEGIN
+                INSERT INTO sync_queue (entity, id) VALUES ('", $entity, "', new.", $id, ")
+                ON CONFLICT DO UPDATE SET n = n + 1;
+            END;
+            CREATE TRIGGER sync_", $table, "_update AFTER UPDATE ON ", $table,
+            " WHEN (SELECT enabled = 1 AND applying = 0 FROM sync_state) BEGIN
+                INSERT INTO sync_queue (entity, id) VALUES ('", $entity, "', new.", $id, ")
+                ON CONFLICT DO UPDATE SET n = n + 1;
+            END;
+            CREATE TRIGGER sync_", $table, "_delete AFTER DELETE ON ", $table,
+            " WHEN (SELECT enabled = 1 AND applying = 0 FROM sync_state) BEGIN
+                INSERT INTO sync_queue (entity, id) VALUES ('", $entity, "', old.", $id, ")
+                ON CONFLICT DO UPDATE SET n = n + 1;
+            END;
+            "
+        ),*)
+    };
+}
 
 /// Schema steps; index + 1 is the version they lead to. Never edit a step
 /// that has shipped: add a new one.
@@ -165,6 +192,72 @@ const MIGRATIONS: &[&str] = &[
      CREATE TABLE work_log_snoozed (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);",
     // 11: STAR stories drafted from work-log entries.
     "CREATE TABLE work_log_stories (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);",
+    // 12: groundwork for sync. Counts and figures get ids that are the same
+    // on every device (filled in by `migrate`); a queue of rows changed here,
+    // filled by triggers while sync is on and no remote change is being
+    // applied; one running focus session per device instead of one in all.
+    concat!(
+        "ALTER TABLE counts ADD COLUMN uid TEXT;
+         CREATE UNIQUE INDEX counts_uid ON counts(uid);
+         ALTER TABLE figures ADD COLUMN uid TEXT;
+         CREATE UNIQUE INDEX figures_uid ON figures(uid);
+         CREATE TABLE sync_queue (
+             entity TEXT NOT NULL,
+             id TEXT NOT NULL,
+             n INTEGER NOT NULL DEFAULT 1,
+             PRIMARY KEY (entity, id)
+         ) WITHOUT ROWID;
+         CREATE TABLE sync_state (
+             one INTEGER PRIMARY KEY CHECK (one = 1),
+             enabled INTEGER NOT NULL DEFAULT 0,
+             applying INTEGER NOT NULL DEFAULT 0,
+             device TEXT NOT NULL
+         );
+         INSERT INTO sync_state (one, device) VALUES (1, lower(hex(randomblob(16))));
+         DROP INDEX focus_one_active;
+         UPDATE focus_sessions SET json = json_set(json, '$.device', (SELECT device FROM sync_state));
+         CREATE TRIGGER counts_need_uid BEFORE INSERT ON counts WHEN new.uid IS NULL BEGIN
+             SELECT RAISE(ABORT, 'counts.uid is required');
+         END;
+         CREATE TRIGGER figures_need_uid BEFORE INSERT ON figures WHEN new.uid IS NULL BEGIN
+             SELECT RAISE(ABORT, 'figures.uid is required');
+         END;
+         CREATE TRIGGER sync_kv_insert AFTER INSERT ON kv
+         WHEN new.key IN ('reminders.settings', 'work_log_pack', 'worklog.friday', 'worklog.friday.taken')
+             AND (SELECT enabled = 1 AND applying = 0 FROM sync_state) BEGIN
+             INSERT INTO sync_queue (entity, id) VALUES ('setting', new.key) ON CONFLICT DO UPDATE SET n = n + 1;
+         END;
+         CREATE TRIGGER sync_kv_update AFTER UPDATE ON kv
+         WHEN new.key IN ('reminders.settings', 'work_log_pack', 'worklog.friday', 'worklog.friday.taken')
+             AND (SELECT enabled = 1 AND applying = 0 FROM sync_state) BEGIN
+             INSERT INTO sync_queue (entity, id) VALUES ('setting', new.key) ON CONFLICT DO UPDATE SET n = n + 1;
+         END;
+         CREATE TRIGGER sync_kv_delete AFTER DELETE ON kv
+         WHEN old.key IN ('reminders.settings', 'work_log_pack', 'worklog.friday', 'worklog.friday.taken')
+             AND (SELECT enabled = 1 AND applying = 0 FROM sync_state) BEGIN
+             INSERT INTO sync_queue (entity, id) VALUES ('setting', old.key) ON CONFLICT DO UPDATE SET n = n + 1;
+         END;
+        ",
+        queue_triggers!(
+            "tasks" => "task", "id";
+            "waitlists" => "waitlist", "id";
+            "counts" => "count", "uid";
+            "figures" => "figures", "uid";
+            "task_templates" => "template", "id";
+            "clinic_entries" => "clinic_entry", "id";
+            "clinic_slots" => "clinic_slot", "id";
+            "focus_sessions" => "focus", "id";
+            "priority_feedback" => "priority_feedback", "id";
+            "priority_config" => "priority_config", "id";
+            "calendar_imports" => "calendar_import", "id";
+            "work_log" => "work_log", "id";
+            "work_log_learning" => "work_log_learning", "id";
+            "work_log_dismissed" => "work_log_dismissed", "id";
+            "work_log_milestones" => "work_log_milestone", "id";
+            "work_log_snoozed" => "work_log_snoozed", "id";
+            "work_log_stories" => "work_log_story", "id";
+        )
+    ),
 ];
 
 pub struct Store {
@@ -222,6 +315,9 @@ impl Store {
         for (i, step) in MIGRATIONS.iter().enumerate().skip(v as usize) {
             let tx = self.conn.transaction()?;
             tx.execute_batch(step)?;
+            if i + 1 == 12 {
+                sync::backfill_uids(&tx)?;
+            }
             tx.pragma_update(None, "user_version", i as i64 + 1)?;
             tx.commit()?;
         }
@@ -304,14 +400,22 @@ impl Store {
     /// Undo the last change (all rows it touched). `None` when nothing is left.
     pub fn undo(&mut self) -> Result<Option<Undone>> {
         let tx = self.conn.transaction()?;
-        let Some((group, label)) = tx
-            .query_row("SELECT group_id, label FROM history ORDER BY seq DESC LIMIT 1", [], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-            })
+        let Some((group, label, entity)) = tx
+            .query_row(
+                "SELECT group_id, label, entity FROM history ORDER BY group_id DESC, seq DESC LIMIT 1",
+                [],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+            )
             .optional()?
         else {
             return Ok(None);
         };
+        // A change whose rows were since changed on another device.
+        if entity == sync::REPLACED {
+            tx.execute("DELETE FROM history WHERE group_id = ?", [group])?;
+            tx.commit()?;
+            return Err(Error::Invalid(sync::UNDO_BLOCKED.into()));
+        }
         {
             let mut st = tx.prepare(
                 "SELECT task_id, before_json, before_deleted_at, entity, before_updated_at FROM history WHERE group_id = ? ORDER BY seq DESC",
@@ -452,31 +556,47 @@ impl Store {
         let total: i64 =
             tx.query_row("SELECT coalesce(sum(delta), 0) FROM counts WHERE task_id = ?", [task_id], |r| r.get(0))?;
         counts::check_entry(delta, note, total).map_err(Error::Invalid)?;
+        let uid = uuid::Uuid::now_v7().to_string();
         tx.execute(
-            "INSERT INTO counts (task_id, at, delta, note) VALUES (?, ?, ?, ?)",
-            params![task_id, now.as_second(), delta, note.trim()],
+            "INSERT INTO counts (task_id, at, delta, note, uid) VALUES (?, ?, ?, ?, ?)",
+            params![task_id, now.as_second(), delta, note.trim(), uid],
         )?;
         let id = tx.last_insert_rowid();
         tx.commit()?;
-        Ok(Count { id, task_id: task_id.into(), at: now, delta, note: note.trim().into() })
+        Ok(Count { id, uid, task_id: task_id.into(), at: now, delta, note: note.trim().into() })
     }
 
     /// Counts with `at >= since`, all tasks, oldest first.
     pub fn counts_since(&self, since: Timestamp) -> Result<Vec<Count>> {
         let mut st =
-            self.conn.prepare("SELECT id, task_id, at, delta, note FROM counts WHERE at >= ? ORDER BY at, id")?;
+            self.conn.prepare("SELECT id, task_id, at, delta, note, uid FROM counts WHERE at >= ? ORDER BY at, uid")?;
         let rows = st.query_map([since.as_second()], |r| {
-            Ok(Count { id: r.get(0)?, task_id: r.get(1)?, at: ts(r.get(2)?), delta: r.get(3)?, note: r.get(4)? })
+            Ok(Count {
+                id: r.get(0)?,
+                task_id: r.get(1)?,
+                at: ts(r.get(2)?),
+                delta: r.get(3)?,
+                note: r.get(4)?,
+                uid: r.get(5)?,
+            })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Every count of one task, oldest first.
     pub fn counts_of(&self, task_id: &str) -> Result<Vec<Count>> {
-        let mut st =
-            self.conn.prepare("SELECT id, task_id, at, delta, note FROM counts WHERE task_id = ? ORDER BY at, id")?;
+        let mut st = self
+            .conn
+            .prepare("SELECT id, task_id, at, delta, note, uid FROM counts WHERE task_id = ? ORDER BY at, uid")?;
         let rows = st.query_map([task_id], |r| {
-            Ok(Count { id: r.get(0)?, task_id: r.get(1)?, at: ts(r.get(2)?), delta: r.get(3)?, note: r.get(4)? })
+            Ok(Count {
+                id: r.get(0)?,
+                task_id: r.get(1)?,
+                at: ts(r.get(2)?),
+                delta: r.get(3)?,
+                note: r.get(4)?,
+                uid: r.get(5)?,
+            })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -529,20 +649,29 @@ impl Store {
         let list = self.waitlist(&f.list_id)?;
         f.validate(&list).map_err(Error::Invalid)?;
         self.conn.execute(
-            "INSERT INTO figures (list_id, span, start, json, saved_at) VALUES (?, ?, ?, ?, ?)",
-            params![f.list_id, span_key(f.span), f.start.to_string(), serde_json::to_string(f)?, now.as_second()],
+            "INSERT INTO figures (list_id, span, start, json, saved_at, uid) VALUES (?, ?, ?, ?, ?, ?)",
+            params![
+                f.list_id,
+                span_key(f.span),
+                f.start.to_string(),
+                serde_json::to_string(f)?,
+                now.as_second(),
+                uuid::Uuid::now_v7().to_string()
+            ],
         )?;
         Ok(())
     }
 
     /// The newest figures for each list and period of `span` from `from`
     /// to `to` (period starts, inclusive), ordered by list then period.
+    /// Newest by save time, so every device picks the same save.
     pub fn figures(&self, span: Span, from: jiff::civil::Date, to: jiff::civil::Date) -> Result<Vec<Figures>> {
         let mut st = self.conn.prepare(
-            "SELECT f.json FROM figures f
-             JOIN (SELECT max(seq) AS seq FROM figures WHERE span = ?1 AND start >= ?2 AND start <= ?3
-                   GROUP BY list_id, start) m ON m.seq = f.seq
-             ORDER BY f.list_id, f.start",
+            "SELECT json FROM (
+                 SELECT json, list_id, start, row_number() OVER (
+                     PARTITION BY list_id, start ORDER BY saved_at DESC, uid DESC) AS n
+                 FROM figures WHERE span = ?1 AND start >= ?2 AND start <= ?3)
+             WHERE n = 1 ORDER BY list_id, start",
         )?;
         let rows =
             st.query_map(params![span_key(span), from.to_string(), to.to_string()], |r| r.get::<_, String>(0))?;
@@ -636,7 +765,19 @@ fn export_conn(conn: &Connection, path: &Path, secret: Secret) -> Result<()> {
     conn.execute("ATTACH DATABASE ?1 AS backup KEY ?2", params![p, secret.sql()])?;
     let r = conn
         .query_row("SELECT sqlcipher_export('backup')", [], |_| Ok(()))
-        .and_then(|_| conn.execute_batch(&format!("PRAGMA backup.user_version = {version}")));
+        .and_then(|_| conn.execute_batch(&format!("PRAGMA backup.user_version = {version}")))
+        .and_then(|_| {
+            // A copy never carries this device's place in sync: restored, it
+            // starts with sync off and nothing queued, and the sync bridge
+            // reconciles it with the account as a device that already has data.
+            if version >= 12 {
+                conn.execute_batch(
+                    "DELETE FROM backup.sync_queue; UPDATE backup.sync_state SET enabled = 0, applying = 0;",
+                )
+            } else {
+                Ok(())
+            }
+        });
     conn.execute("DETACH DATABASE backup", [])?;
     Ok(r?)
 }

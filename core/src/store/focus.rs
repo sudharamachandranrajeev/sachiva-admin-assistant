@@ -10,6 +10,9 @@ pub struct FocusSession {
     pub title: String,
     pub started_at: Timestamp,
     pub ended_at: Option<Timestamp>,
+    /// The device it runs on: each device can have one running session.
+    #[serde(default)]
+    pub device: String,
     /// Fields written by a newer Sachiva, kept so saving here does not drop them.
     #[serde(flatten)]
     pub extra: crate::model::Extra,
@@ -31,9 +34,11 @@ impl Store {
             if task.is_done() {
                 return Err(Error::Invalid("Choose an open job to focus on.".into()));
             }
+            let device: String = tx.query_row("SELECT device FROM sync_state", [], |r| r.get(0))?;
             let active: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM focus_sessions WHERE json_extract(json, '$.endedAt') IS NULL)",
-                [],
+                "SELECT EXISTS(SELECT 1 FROM focus_sessions
+                 WHERE json_extract(json, '$.endedAt') IS NULL AND json_extract(json, '$.device') = ?)",
+                [&device],
                 |r| r.get(0),
             )?;
             if active {
@@ -45,6 +50,7 @@ impl Store {
                 title: task.title,
                 started_at: now,
                 ended_at: None,
+                device,
                 extra: Default::default(),
             };
             records::put(tx, group, "focus", &session.id, &session, "start focus", now)?;

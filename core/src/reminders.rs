@@ -332,8 +332,14 @@ mod tests {
         assert_eq!(r[0].at, at("2026-11-06T16:00:00Z"));
         assert_eq!(r[0].kind, Kind::Behind);
         // On track: no nudge.
-        let done =
-            [Count { id: 1, task_id: t.id.clone(), at: at("2026-11-03T10:00:00Z"), delta: 25, note: String::new() }];
+        let done = [Count {
+            id: 1,
+            uid: String::new(),
+            task_id: t.id.clone(),
+            at: at("2026-11-03T10:00:00Z"),
+            delta: 25,
+            note: String::new(),
+        }];
         assert!(pace(&t, &done, at("2026-11-02T00:00:00Z"), at("2026-11-09T00:00:00Z"), &s, &tz).is_empty());
     }
 }

@@ -18,7 +18,11 @@ pub const MAX_NOTE: usize = 300;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Count {
+    /// This device's row number; [`Count::uid`] names it on every device.
     pub id: i64,
+    /// The same on every device (a UUID).
+    #[serde(default)]
+    pub uid: String,
     pub task_id: String,
     pub at: Timestamp,
     pub delta: i64,
@@ -266,7 +270,7 @@ mod tests {
     }
 
     fn c(at: &str, delta: i64) -> Count {
-        Count { id: 0, task_id: "t".into(), at: at.parse().unwrap(), delta, note: String::new() }
+        Count { id: 0, uid: String::new(), task_id: "t".into(), at: at.parse().unwrap(), delta, note: String::new() }
     }
 
     #[test]

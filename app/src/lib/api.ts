@@ -61,7 +61,7 @@ export interface Task {
 
 export type Lane = 'overdue' | 'today' | 'waiting' | 'later'
 
-export interface FocusSession { id: string; taskId: string; title: string; startedAt: string; endedAt: string | null }
+export interface FocusSession { id: string; taskId: string; title: string; startedAt: string; endedAt: string | null; device: string }
 
 export interface Item {
   task: Task
@@ -437,6 +437,8 @@ export interface Counter {
 
 export interface Count {
   id: number
+  /** The same on every device. */
+  uid: string
   taskId: string
   at: string
   delta: number

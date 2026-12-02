@@ -109,10 +109,24 @@ fn main() {
         let lift = if d < 40 { 2 } else { 0 };
         for (t, base, spread) in [(&triage, 7, 3), (&calls, 18, 6)] {
             let delta = base + lift + wobble(d, spread);
-            all.push(Count { id: all.len() as i64 + 1, task_id: t.id.clone(), at, delta, note: String::new() });
+            all.push(Count {
+                id: all.len() as i64 + 1,
+                uid: String::new(),
+                task_id: t.id.clone(),
+                at,
+                delta,
+                note: String::new(),
+            });
         }
         if d < 12 {
-            all.push(Count { id: all.len() as i64 + 1, task_id: audit.id.clone(), at, delta: 3, note: String::new() });
+            all.push(Count {
+                id: all.len() as i64 + 1,
+                uid: String::new(),
+                task_id: audit.id.clone(),
+                at,
+                delta: 3,
+                note: String::new(),
+            });
         }
     }
     let of = |t: &Task| all.iter().filter(|c| c.task_id == t.id).cloned().collect::<Vec<_>>();
