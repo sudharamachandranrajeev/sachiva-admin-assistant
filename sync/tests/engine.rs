@@ -179,6 +179,59 @@ fn edits_made_on_two_devices_at_once_keep_the_loser() {
 }
 
 #[test]
+fn three_devices_editing_one_row_at_once_keep_both_losers() {
+    let server = Mem::default();
+    let (mut a, mut b, mut c) = (store(&[WEALTH]), store(&[WEALTH]), store(&[WEALTH]));
+    a.set_clock(Box::new(|| 1_000));
+    b.set_clock(Box::new(|| 2_000));
+    c.set_clock(Box::new(|| 3_000));
+    a.put(WEALTH, "w", vals(json!({"updated": "base"})))
+        .unwrap();
+    sync(&mut a, &server);
+    sync(&mut b, &server);
+    sync(&mut c, &server);
+    // All three edit offline; c's edit is the newest.
+    for (s, v) in [(&mut a, "from a"), (&mut b, "from b"), (&mut c, "from c")] {
+        s.put(WEALTH, "w", vals(json!({"updated": v}))).unwrap();
+    }
+    sync(&mut a, &server);
+    sync(&mut b, &server);
+    // c pulls both older edits while its own waits: both are kept, the
+    // second does not replace the first.
+    sync(&mut c, &server);
+    let mut kept: Vec<String> = c
+        .kept_edits()
+        .unwrap()
+        .iter()
+        .map(|k| k.row["updated"].as_str().unwrap().to_string())
+        .collect();
+    kept.sort();
+    assert_eq!(kept, ["from a", "from b"]);
+    // Pulling the same version again does not keep it twice.
+    let again = c.kept_edits().unwrap().len();
+    sync(&mut c, &server);
+    assert_eq!(c.kept_edits().unwrap().len(), again);
+    // Dismissing one leaves the other.
+    let ks = c.kept_edits().unwrap();
+    let from_b = ks
+        .iter()
+        .find(|k| k.row["updated"] == json!("from b"))
+        .unwrap();
+    c.dismiss_kept(from_b).unwrap();
+    let left = c.kept_edits().unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].row["updated"], json!("from a"));
+    c.restore_kept(&left[0]).unwrap();
+    assert!(c.kept_edits().unwrap().is_empty());
+    sync(&mut c, &server);
+    sync(&mut a, &server);
+    assert_eq!(
+        a.get(WEALTH, "w").unwrap().unwrap().text("updated"),
+        "from a"
+    );
+}
+
+#[test]
 fn a_restored_copy_never_reuses_a_slot_the_server_holds() {
     let server = Mem::default();
     let mut a = store(&[WEALTH]);

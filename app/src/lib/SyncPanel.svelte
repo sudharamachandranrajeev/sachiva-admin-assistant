@@ -134,14 +134,14 @@
     })
   const restore = (r: Replaced) =>
     run(async () => {
-      const undo = await api.syncRestoreReplaced(r.table, r.id)
+      const undo = await api.syncRestoreReplaced(r)
       await app.refresh()
       status = await api.syncStatus()
       app.say(`Restored: ${replacedName(r)}. It goes to your other devices next.`, { undo })
     })
   const dismiss = (r: Replaced) =>
     run(async () => {
-      await api.syncDismissReplaced(r.table, r.id)
+      await api.syncDismissReplaced(r)
       replaced = await api.syncReplaced()
       status = await api.syncStatus()
     })
@@ -321,7 +321,7 @@
         here. Restore puts it back on every device; Dismiss keeps the newer one.
       </p>
       <ul class="replaced">
-        {#each replaced as r (r.table + r.id)}
+        {#each replaced as r (r.table + r.id + r.stamp)}
           <li>
             <div>
               <div class="name">{replacedName(r)}</div>

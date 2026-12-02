@@ -498,6 +498,8 @@ export interface SyncChecked {
 export interface Replaced {
   table: string
   id: string
+  /** Which replaced version: a record can have more than one. */
+  stamp: string
   /** "Job", "Waiting reference", … */
   kind: string
   title: string
@@ -800,8 +802,10 @@ export const api = {
   syncNow: () => invoke<SyncStatus>('sync_now'),
   syncReplaced: () => invoke<Replaced[]>('sync_replaced'),
   /** True when Undo can take it back. */
-  syncRestoreReplaced: (table: string, id: string) => invoke<boolean>('sync_restore_replaced', { table, id }),
-  syncDismissReplaced: (table: string, id: string) => invoke<null>('sync_dismiss_replaced', { table, id }),
+  syncRestoreReplaced: (r: { table: string; id: string; stamp: string }) =>
+    invoke<boolean>('sync_restore_replaced', { table: r.table, id: r.id, stamp: r.stamp }),
+  syncDismissReplaced: (r: { table: string; id: string; stamp: string }) =>
+    invoke<null>('sync_dismiss_replaced', { table: r.table, id: r.id, stamp: r.stamp }),
   /** Sync first when signed in; for the clinic fill screen. */
   syncPull: () => invoke<Pulled>('sync_pull'),
   clinicClashes: () => invoke<ClinicClash[]>('clinic_clashes'),

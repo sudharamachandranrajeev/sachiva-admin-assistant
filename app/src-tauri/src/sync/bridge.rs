@@ -272,6 +272,9 @@ pub struct Applied {
 pub struct Replaced {
     pub table: String,
     pub id: String,
+    /// The replaced version's stamp: one record can have more than one
+    /// replaced version (three devices, or two clashes before anyone looked).
+    pub stamp: String,
     /// "Job", "Waiting reference", …
     pub kind: String,
     pub title: String,
@@ -533,6 +536,7 @@ impl Bridge {
             out.push(Replaced {
                 table: k.table.clone(),
                 id: k.id.clone(),
+                stamp: hlc.to_string(),
                 kind: named.kind,
                 title: named.title,
                 here: by.is_none(),
@@ -547,15 +551,18 @@ impl Bridge {
 
     /// Make a replaced version the current one here and, once sent, on every
     /// device. True when it is one undo step (undo knows the record).
+    /// `stamp` picks one of several replaced versions of the record (`None`:
+    /// the newest).
     pub fn restore(
         &self,
         store: &mut Store,
         sync: &SyncStore,
         tbl: &str,
         id: &str,
+        stamp: Option<&str>,
         now: Timestamp,
     ) -> Result<bool, SyncError> {
-        let k = find_kept(sync, tbl, id)?;
+        let k = find_kept(sync, tbl, id, stamp)?;
         let e = entity(tbl).ok_or_else(|| SyncError::Message("Sachiva does not keep that kind of record.".into()))?;
         let row = match decode(&kept_row(&k), self.known) {
             Incoming::Row(r) => Some(r),
@@ -573,8 +580,8 @@ impl Bridge {
     }
 
     /// Forget a replaced version: the newer change stays.
-    pub fn dismiss(sync: &SyncStore, tbl: &str, id: &str) -> Result<(), SyncError> {
-        sync.dismiss_kept(&find_kept(sync, tbl, id)?)
+    pub fn dismiss(sync: &SyncStore, tbl: &str, id: &str, stamp: Option<&str>) -> Result<(), SyncError> {
+        sync.dismiss_kept(&find_kept(sync, tbl, id, stamp)?)
     }
 
     /// Which device last wrote a record, as far as this device knows: `None`
@@ -728,10 +735,14 @@ fn kept_row(k: &KeptEdit) -> Row {
     }
 }
 
-fn find_kept(sync: &SyncStore, tbl: &str, id: &str) -> Result<KeptEdit, SyncError> {
+fn find_kept(sync: &SyncStore, tbl: &str, id: &str, stamp: Option<&str>) -> Result<KeptEdit, SyncError> {
     sync.kept_edits()?
         .into_iter()
-        .find(|k| k.table == tbl && k.id == id)
+        .find(|k| {
+            k.table == tbl
+                && k.id == id
+                && stamp.is_none_or(|s| k.row.get("hlc").and_then(Value::as_str).unwrap_or("") == s)
+        })
         .ok_or_else(|| SyncError::Message("That replaced change is no longer here.".into()))
 }
 

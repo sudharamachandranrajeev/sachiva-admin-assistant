@@ -552,7 +552,7 @@ fn a_replaced_change_is_listed_and_restore_makes_it_win_everywhere() {
     assert!(replaced(&a).is_empty(), "a sent first and saw no clash");
 
     // Restore makes it the current version on both devices, as one undo step.
-    assert!(b.bridge.restore(&mut b.store.borrow_mut(), &b.sync, &r.table, &r.id, now()).unwrap());
+    assert!(b.bridge.restore(&mut b.store.borrow_mut(), &b.sync, &r.table, &r.id, Some(&r.stamp), now()).unwrap());
     assert!(replaced(&b).is_empty());
     settle(&mut [&mut a, &mut b], &server);
     for d in [&a, &b] {
@@ -574,12 +574,46 @@ fn a_replaced_change_is_listed_and_restore_makes_it_win_everywhere() {
     let list = replaced(&b);
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].title, "Scan letters");
-    Bridge::dismiss(&b.sync, &list[0].table, &list[0].id).unwrap();
+    Bridge::dismiss(&b.sync, &list[0].table, &list[0].id, Some(&list[0].stamp)).unwrap();
     assert!(replaced(&b).is_empty());
     settle(&mut [&mut a, &mut b], &server);
     for d in [&a, &b] {
         assert!(replaced(d).is_empty());
         assert_eq!(d.store.borrow().task(&s.id).unwrap().notes, "Theirs");
+    }
+}
+
+#[test]
+fn three_devices_editing_one_job_at_once_list_both_replaced_versions() {
+    let server = Mem::default();
+    let (mut a, mut b, mut c) = (Device::new(), Device::new(), Device::new());
+    settle(&mut [&mut a, &mut b, &mut c], &server);
+    let t = Task::new("Order gloves", now());
+    a.store.borrow_mut().save(&t, now()).unwrap();
+    settle(&mut [&mut a, &mut b, &mut c], &server);
+    // All three edit offline; c's is the newest and c syncs last.
+    for (d, size) in [(&a, "S"), (&b, "M"), (&c, "L")] {
+        d.store.borrow_mut().save(&Task { title: format!("Order gloves, size {size}"), ..t.clone() }, now()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    a.cycle(&server, false);
+    b.cycle(&server, false);
+    c.cycle(&server, true);
+    settle(&mut [&mut a, &mut b, &mut c], &server);
+    // b saw a's and c saw both: every replaced version is listed, none dropped.
+    let mut titles: Vec<String> = replaced(&c).into_iter().map(|r| r.title).collect();
+    titles.sort();
+    assert_eq!(titles, ["Order gloves, size M", "Order gloves, size S"], "neither is dropped");
+    // Each has its own stamp: Restore picks the one asked for.
+    let list = replaced(&c);
+    let s = list.iter().find(|r| r.title.ends_with("size S")).unwrap();
+    assert_ne!(list[0].stamp, list[1].stamp);
+    c.bridge.restore(&mut c.store.borrow_mut(), &c.sync, &s.table, &s.id, Some(&s.stamp), now()).unwrap();
+    assert_eq!(replaced(&c).len(), 1);
+    assert_eq!(replaced(&c)[0].title, "Order gloves, size M");
+    settle(&mut [&mut a, &mut b, &mut c], &server);
+    for d in [&a, &b, &c] {
+        assert_eq!(d.store.borrow().task(&t.id).unwrap().title, "Order gloves, size S");
     }
 }
 
@@ -783,7 +817,7 @@ fn a_priority_level_lost_to_another_device_falls_back_to_the_default() {
     // a's list is in b's replaced list; restoring it brings the level back.
     let r = replaced(&b).into_iter().find(|r| r.kind == "Priority levels").unwrap();
     assert!(r.title.contains("Today"));
-    b.bridge.restore(&mut b.store.borrow_mut(), &b.sync, &r.table, &r.id, now()).unwrap();
+    b.bridge.restore(&mut b.store.borrow_mut(), &b.sync, &r.table, &r.id, None, now()).unwrap();
     settle(&mut [&mut a, &mut b], &server);
     assert!(a.store.borrow().priority_levels().unwrap().levels.iter().any(|l| l.id == custom));
 }

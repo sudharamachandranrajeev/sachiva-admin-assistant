@@ -1217,12 +1217,19 @@ pub async fn sync_replaced(app: AppHandle) -> CommandResult<Vec<bridge::Replaced
 /// Make a replaced change the current version on every device. True when
 /// Undo can take it back.
 #[tauri::command]
-pub async fn sync_restore_replaced(app: AppHandle, table: String, id: String) -> CommandResult<bool> {
+pub async fn sync_restore_replaced(
+    app: AppHandle,
+    table: String,
+    id: String,
+    stamp: Option<String>,
+) -> CommandResult<bool> {
     blocking(app, move |app| {
         let store = open_store(app)?;
         let bridge = open_bridge(app)?;
-        let undoable =
-            app.state::<App>().local(|s| bridge.restore(s, &store, &table, &id, Timestamp::now())).map_err(err)?;
+        let undoable = app
+            .state::<App>()
+            .local(|s| bridge.restore(s, &store, &table, &id, stamp.as_deref(), Timestamp::now()))
+            .map_err(err)?;
         drop((store, bridge));
         crate::changed(app);
         soon(app);
@@ -1233,8 +1240,13 @@ pub async fn sync_restore_replaced(app: AppHandle, table: String, id: String) ->
 
 /// Forget a replaced change: the newer one stays.
 #[tauri::command]
-pub async fn sync_dismiss_replaced(app: AppHandle, table: String, id: String) -> CommandResult<()> {
-    blocking(app, move |app| Bridge::dismiss(&open_store(app)?, &table, &id).map_err(err)).await
+pub async fn sync_dismiss_replaced(
+    app: AppHandle,
+    table: String,
+    id: String,
+    stamp: Option<String>,
+) -> CommandResult<()> {
+    blocking(app, move |app| Bridge::dismiss(&open_store(app)?, &table, &id, stamp.as_deref()).map_err(err)).await
 }
 
 /// When the clinic fill screen opens: when this device last synced, after

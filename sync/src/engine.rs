@@ -343,9 +343,25 @@ fn keep_edit(
         None => String::new(),
     };
     let at = now_iso();
+    // Every replaced version is kept, not only the latest: a second clash on
+    // the same row (three devices, or two clashes before anyone looked) must
+    // not drop the first one silently. The first takes `kept.<table>.<id>`,
+    // a different version `kept.<table>.<id>#<stamp>`.
+    let base = format!("{KEPT}{table}.{id}");
+    let stamp = row.get("hlc").and_then(Value::as_str).unwrap_or("");
+    let taken = local(tx, &base)?
+        .and_then(|v| serde_json::from_str::<Value>(&v).ok())
+        .is_some_and(|v| v["r"]["hlc"].as_str().unwrap_or("") != stamp);
+    let alt = format!("{base}#{stamp}");
+    // The same version again (pulled twice) stays where it is.
+    let key = if taken || local(tx, &alt)?.is_some() {
+        alt
+    } else {
+        base
+    };
     set_local(
         tx,
-        &format!("{KEPT}{table}.{id}"),
+        &key,
         &json!({"t": table, "r": Value::Object(plain(row)), "at": at}).to_string(),
     )
 }
@@ -410,9 +426,12 @@ impl SyncStore {
 
     /// Forgets it: the newer edit from the other device stays.
     pub fn dismiss_kept(&self, edit: &KeptEdit) -> Result<(), SyncError> {
+        let base = format!("{KEPT}{}.{}", edit.table, edit.id);
+        let stamp = edit.row.get("hlc").and_then(Value::as_str).unwrap_or("");
         self.conn.execute(
-            "DELETE FROM brahma_local WHERE key = ?",
-            [format!("{KEPT}{}.{}", edit.table, edit.id)],
+            "DELETE FROM brahma_local WHERE (key = ?1 OR key = ?1 || '#' || ?2)
+             AND coalesce(json_extract(value, '$.r.hlc'), '') = ?2",
+            params![base, stamp],
         )?;
         Ok(())
     }
