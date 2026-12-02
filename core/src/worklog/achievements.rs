@@ -114,7 +114,7 @@ pub struct Achievements {
     pub gap: Option<Gap>,
 }
 
-fn num(x: f64) -> String {
+pub(crate) fn num(x: f64) -> String {
     let whole = x.round() as i64;
     if (x - whole as f64).abs() > 1e-9 {
         return format!("{:.2}", x).trim_end_matches('0').trim_end_matches('.').to_owned();
@@ -169,11 +169,11 @@ fn subject(a: ActivityType, unit: Option<&str>) -> String {
     }
 }
 
-fn month_key(d: Date) -> String {
+pub(crate) fn month_key(d: Date) -> String {
     format!("{:04}-{:02}", d.year(), d.month())
 }
 
-fn month_name(d: Date) -> String {
+pub(crate) fn month_name(d: Date) -> String {
     d.strftime("%B %Y").to_string()
 }
 

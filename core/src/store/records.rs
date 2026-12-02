@@ -16,6 +16,7 @@ pub(super) fn table(entity: &str) -> Result<&'static str> {
         "work_log_dismissed" => Ok("work_log_dismissed"),
         "work_log_milestone" => Ok("work_log_milestones"),
         "work_log_snoozed" => Ok("work_log_snoozed"),
+        "work_log_story" => Ok("work_log_stories"),
         _ => Err(Error::Invalid("Unknown history record type.".into())),
     }
 }
@@ -50,6 +51,28 @@ pub(super) fn put<T: Serialize>(
         params![group, id, json, label, now.as_second(), entity, updated],
     )?;
     tx.execute(&format!("INSERT INTO {name} (id,json,updated_at) VALUES (?1,?2,?3) ON CONFLICT(id) DO UPDATE SET json=?2,updated_at=?3"), params![id,serde_json::to_string(value)?,now.as_second()])?;
+    Ok(())
+}
+
+/// Delete a record, keeping it in history so undo brings it back.
+pub(super) fn remove(
+    tx: &rusqlite::Transaction,
+    group: i64,
+    entity: &str,
+    id: &str,
+    label: &str,
+    now: Timestamp,
+) -> Result<()> {
+    let name = table(entity)?;
+    let (json, updated): (String, i64) = tx
+        .query_row(&format!("SELECT json, updated_at FROM {name} WHERE id = ?"), [id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?
+        .ok_or_else(|| Error::NotFound(id.into()))?;
+    tx.execute(
+        "INSERT INTO history (group_id,task_id,before_json,label,at,entity,before_updated_at) VALUES (?,?,?,?,?,?,?)",
+        params![group, id, json, label, now.as_second(), entity, updated],
+    )?;
+    tx.execute(&format!("DELETE FROM {name} WHERE id = ?"), [id])?;
     Ok(())
 }
 

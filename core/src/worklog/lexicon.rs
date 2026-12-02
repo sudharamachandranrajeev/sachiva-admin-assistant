@@ -121,6 +121,9 @@ pub(super) struct Lexicon {
     pub before_verb: HashSet<String>,
     pub cues: Vec<(Competency, Vec<String>)>,
     pub scope: Vec<(ScopeLevel, Regex)>,
+    /// A verb's base form to its spec in `verbs.toml`, for the past tense
+    /// and participle: "send" to "send|sent".
+    pub verb_spec: HashMap<String, String>,
 }
 
 pub(super) static LEXICON: LazyLock<Lexicon> = LazyLock::new(|| build().expect("work-log word lists"));
@@ -139,6 +142,7 @@ pub(super) fn build() -> Result<Lexicon, String> {
     let mut verb_patterns = Vec::new();
     let mut verb_info = Vec::new();
     let mut seen: HashMap<String, Option<ActivityType>> = HashMap::new();
+    let mut past_of = HashMap::new();
     for (name, group) in groups {
         let activity = if name == "generic" {
             None
@@ -158,6 +162,7 @@ pub(super) fn build() -> Result<Lexicon, String> {
         }
         for spec in &group.verbs {
             let base = base_of(spec);
+            past_of.entry(base.clone()).or_insert_with(|| spec.clone());
             let extra = group.extra.get(&base).cloned().unwrap_or_default();
             for form in forms(spec) {
                 match seen.get(&form) {
@@ -225,6 +230,7 @@ pub(super) fn build() -> Result<Lexicon, String> {
         before_verb: words.before_verb.into_iter().collect(),
         cues: words.competency_cue.into_iter().map(|c| (c.competency, c.words)).collect(),
         scope,
+        verb_spec: past_of,
     })
 }
 
@@ -333,6 +339,69 @@ pub(super) fn forms(spec: &str) -> Vec<String> {
     unique
 }
 
+/// The past tense of a verb spec: "book" gives "booked", "deal with|dealt
+/// with" gives "dealt with", "chase up" gives "chased up".
+pub(super) fn past_form(spec: &str) -> String {
+    let parts: Vec<String> = spec.split('|').map(|p| p.trim().to_lowercase()).collect();
+    if let Some(irregular) = parts.get(1) {
+        return irregular.clone();
+    }
+    let words: Vec<String> = parts[0].split(' ').map(str::to_owned).collect();
+    let at = words.iter().position(|w| w.starts_with('+')).unwrap_or(0);
+    let mut out: Vec<String> = words.iter().map(|w| w.trim_start_matches('+').to_owned()).collect();
+    out[at] = past(&out[at]);
+    out.join(" ")
+}
+
+/// The participle of a verb spec: "write|wrote|written" gives "written",
+/// "send|sent" gives "sent", "fill" gives "filled".
+pub(super) fn participle_form(spec: &str) -> String {
+    match spec.split('|').map(|p| p.trim().to_lowercase()).nth(2) {
+        Some(p) => p,
+        None => past_form(spec),
+    }
+}
+
+fn spec_of(base: &str) -> String {
+    let base = base.trim().to_lowercase();
+    LEXICON.verb_spec.get(&base).cloned().unwrap_or(base)
+}
+
+/// The past tense of a base form the reader gave, for sentences such as
+/// "Filled 180 cancellation slots in 2026".
+pub(super) fn past_tense(base: &str) -> String {
+    past_form(&spec_of(base))
+}
+
+/// The participle of a base form the reader gave: "14 slots filled".
+pub(super) fn participle(base: &str) -> String {
+    participle_form(&spec_of(base))
+}
+
+/// Words that point at a problem: "breach", "backlog", "delayed".
+pub(super) fn negative_words() -> &'static [String] {
+    &LEXICON.negative
+}
+
+/// Words that turn a problem round: "no breaches", "avoided delays".
+pub(super) fn is_flip(word: &str) -> bool {
+    LEXICON.flip.contains(&word.to_lowercase())
+}
+
+/// Whether `word` is a form of a known verb, so "Filled 3 slots" can become
+/// "I filled 3 slots".
+pub(super) fn is_verb_form(word: &str) -> bool {
+    static FIRST: LazyLock<HashSet<String>> = LazyLock::new(|| {
+        LEXICON
+            .verb_spec
+            .values()
+            .flat_map(|s| forms(s))
+            .filter_map(|f| f.split(' ').next().map(str::to_owned))
+            .collect()
+    });
+    FIRST.contains(&word.to_lowercase())
+}
+
 fn plural(word: &str) -> String {
     let c: Vec<char> = word.chars().collect();
     let n = c.len();
@@ -388,6 +457,23 @@ mod tests {
         assert_eq!(forms("swap"), ["swap", "swaps", "swapped", "swapping"]);
         assert_eq!(forms("audit"), ["audit", "audits", "audited", "auditing"]);
         assert_eq!(forms("risk +assess"), ["risk assess", "risk assesses", "risk assessed", "risk assessing"]);
+    }
+
+    #[test]
+    fn past_tenses() {
+        assert_eq!(past_form("book"), "booked");
+        assert_eq!(past_form("deal with|dealt with"), "dealt with");
+        assert_eq!(past_form("chase up"), "chased up");
+        assert_eq!(past_form("risk +assess"), "risk assessed");
+        assert_eq!(past_tense("fill"), "filled");
+        assert_eq!(past_tense("send"), "sent");
+        assert_eq!(past_tense("validate"), "validated");
+        assert_eq!(past_tense("unknownverb"), "unknownverbed");
+        assert_eq!(participle("write"), "written");
+        assert_eq!(participle("send"), "sent");
+        assert_eq!(participle("fill"), "filled");
+        assert!(is_verb_form("Filled") && is_verb_form("chased") && is_verb_form("rang"));
+        assert!(!is_verb_form("the") && !is_verb_form("we"));
     }
 
     #[test]

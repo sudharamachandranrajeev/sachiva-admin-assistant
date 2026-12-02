@@ -23,6 +23,7 @@ pub mod focus;
 pub mod priority_learning;
 pub mod priority_levels;
 mod records;
+pub mod review;
 mod work;
 mod worklog;
 
@@ -76,6 +77,7 @@ pub struct Summary {
     pub templates: usize,
     pub focus_sessions: usize,
     pub work_log_entries: usize,
+    pub work_log_stories: usize,
     /// When a job was last changed, if any.
     pub last_change: Option<Timestamp>,
 }
@@ -159,6 +161,8 @@ const MIGRATIONS: &[&str] = &[
     // the user snoozed.
     "CREATE TABLE work_log_milestones (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);
      CREATE TABLE work_log_snoozed (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);",
+    // 11: STAR stories drafted from work-log entries.
+    "CREATE TABLE work_log_stories (id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at INTEGER NOT NULL);",
 ];
 
 pub struct Store {
@@ -643,6 +647,7 @@ fn summarise(conn: &Connection) -> Result<Summary> {
         templates: 0,
         focus_sessions: 0,
         work_log_entries: 0,
+        work_log_stories: 0,
         last_change: None,
     };
     if schema >= 3 {
@@ -664,6 +669,11 @@ fn summarise(conn: &Connection) -> Result<Summary> {
     if schema >= 8 {
         sum.work_log_entries = conn.query_row("SELECT count(*) FROM work_log", [], |r| r.get(0))?;
         let latest: Option<i64> = conn.query_row("SELECT max(updated_at) FROM work_log", [], |r| r.get(0))?;
+        sum.last_change = sum.last_change.max(latest.map(ts));
+    }
+    if schema >= 11 {
+        sum.work_log_stories = conn.query_row("SELECT count(*) FROM work_log_stories", [], |r| r.get(0))?;
+        let latest: Option<i64> = conn.query_row("SELECT max(updated_at) FROM work_log_stories", [], |r| r.get(0))?;
         sum.last_change = sum.last_change.max(latest.map(ts));
     }
     for row in rows {

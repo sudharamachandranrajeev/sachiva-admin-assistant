@@ -957,7 +957,7 @@ mod tests {
         )
         .unwrap();
         let mut store = Store::init(conn).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 10);
+        assert_eq!(store.schema_version().unwrap(), MIGRATIONS.len() as i64);
         assert_eq!(store.work_log().unwrap().len(), 1);
         assert!(milestone_ids(&store).is_empty(), "nothing is saved until the next change");
         assert_eq!(store.work_log_achievements(&UTC, now()).unwrap().next_up[0].text, "40 of 50 pathways logged");

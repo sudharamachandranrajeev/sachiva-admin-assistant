@@ -13,6 +13,9 @@ pub mod friday;
 pub mod harvest;
 mod lexicon;
 mod reader;
+pub mod review;
+pub mod star;
+pub mod talk;
 pub mod totals;
 
 use std::collections::HashMap;

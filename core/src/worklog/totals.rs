@@ -252,7 +252,7 @@ impl Filter {
         !done.is_empty() && self.matches(&done)
     }
 
-    fn matches(&self, clauses: &[&Reading]) -> bool {
+    pub(crate) fn matches(&self, clauses: &[&Reading]) -> bool {
         self.activity.is_none_or(|a| clauses.iter().any(|r| r.activity == a))
             && self.competency.is_none_or(|c| clauses.iter().any(|r| r.competencies.contains(&c)))
             && self.ksf.as_deref().is_none_or(|k| clauses.iter().any(|r| r.ksf.iter().any(|x| x == k)))
