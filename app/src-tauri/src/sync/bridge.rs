@@ -24,7 +24,7 @@
 //! `sachiva_held`, never applied. After an app update every held row is
 //! tried again.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use brahma_sync::{KeptEdit, Row, SyncError, SyncStore, Tables};
 use sachiva_core::jiff::Timestamp;
@@ -41,6 +41,9 @@ use serde_json::{Map, Value, json};
 pub const FORMAT: i64 = 1;
 /// Every Sachiva table in the account starts with this.
 pub const PREFIX: &str = "sachiva_";
+/// One row per Sachiva device, id = its sync device id: `{name, kind, v}`,
+/// so every device can name the others. Not a store record.
+pub const DEVICE_TABLE: &str = "sachiva_device";
 
 const COLUMN_JSON: &str = "json";
 const COLUMN_V: &str = "v";
@@ -69,17 +72,21 @@ const SCHEMA: &str = "
         id TEXT NOT NULL,
         PRIMARY KEY (entity, id)
     );
-    CREATE TRIGGER IF NOT EXISTS sachiva_inbox_insert AFTER INSERT ON brahma_rows
+    DROP TRIGGER IF EXISTS sachiva_inbox_insert;
+    DROP TRIGGER IF EXISTS sachiva_inbox_update;
+    CREATE TRIGGER sachiva_inbox_insert AFTER INSERT ON brahma_rows
     WHEN substr(NEW.tbl, 1, 8) = 'sachiva_'
         AND substr(NEW.hlc, 24) IS NOT (SELECT value FROM brahma_local WHERE key = 'device.id')
     BEGIN
-        INSERT OR IGNORE INTO sachiva_inbox (tbl, id) VALUES (NEW.tbl, NEW.id);
+        INSERT INTO sachiva_inbox (tbl, id) SELECT NEW.tbl, NEW.id
+        WHERE NOT EXISTS (SELECT 1 FROM sachiva_inbox WHERE tbl = NEW.tbl AND id = NEW.id);
     END;
-    CREATE TRIGGER IF NOT EXISTS sachiva_inbox_update AFTER UPDATE ON brahma_rows
+    CREATE TRIGGER sachiva_inbox_update AFTER UPDATE ON brahma_rows
     WHEN substr(NEW.tbl, 1, 8) = 'sachiva_'
         AND substr(NEW.hlc, 24) IS NOT (SELECT value FROM brahma_local WHERE key = 'device.id')
     BEGIN
-        INSERT OR IGNORE INTO sachiva_inbox (tbl, id) VALUES (NEW.tbl, NEW.id);
+        INSERT INTO sachiva_inbox (tbl, id) SELECT NEW.tbl, NEW.id
+        WHERE NOT EXISTS (SELECT 1 FROM sachiva_inbox WHERE tbl = NEW.tbl AND id = NEW.id);
     END;
 ";
 
@@ -101,6 +108,7 @@ pub fn entity(table: &str) -> Option<&'static str> {
 pub fn tables() -> Tables {
     let mut names: Vec<String> = ENTITIES.iter().map(|(e, _, _)| table(e)).collect();
     names.push(TABLE.to_string());
+    names.push(DEVICE_TABLE.to_string());
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
     Tables::new(&[], &refs)
 }
@@ -218,6 +226,9 @@ pub struct Replaced {
     pub title: String,
     /// Whether the replaced version was made here or on another device.
     pub here: bool,
+    /// The device that made it: "this device", its name, or "another
+    /// device (3f2a)".
+    pub device: String,
     /// When it was replaced (UTC, ISO 8601).
     pub at: String,
     /// The replaced version was a deletion.
@@ -417,6 +428,7 @@ impl Bridge {
     pub fn replaced(&self, store: &Store, sync: &SyncStore, tz: &TimeZone) -> Result<Vec<Replaced>, SyncError> {
         let clashing = clash_rows(store)?;
         let me = sync.device_id().to_string();
+        let names = device_names(sync)?;
         let mut out = Vec::new();
         for k in sync.kept_edits()? {
             let Some(e) = entity(&k.table) else { continue };
@@ -427,12 +439,14 @@ impl Bridge {
             let json = k.row.get(COLUMN_JSON).and_then(Value::as_str).unwrap_or("");
             let named = store.describe_synced(e, &k.id, json, tz);
             let hlc = k.row.get("hlc").and_then(Value::as_str).unwrap_or("");
+            let by = writer(hlc).filter(|d| *d != me);
             out.push(Replaced {
                 table: k.table.clone(),
                 id: k.id.clone(),
                 kind: named.kind,
                 title: named.title,
-                here: writer(hlc).is_none_or(|d| d == me),
+                here: by.is_none(),
+                device: device_words(by, &names),
                 at: k.at.clone(),
                 deleted: incoming == Incoming::Gone,
                 can_restore: !matches!(incoming, Incoming::Held(_)),
@@ -499,11 +513,106 @@ impl Bridge {
         )?)
     }
 
+    /// Put every Sachiva row `sync.db` holds in the inbox, so the next
+    /// [`Bridge::apply`] writes the account's records into the store again
+    /// (first sync on a device that has data, or after a restore: the
+    /// cursors may already be past them).
+    pub fn queue_known(&self) -> Result<usize, SyncError> {
+        Ok(self.conn.execute(
+            "INSERT OR IGNORE INTO sachiva_inbox (tbl, id)
+             SELECT tbl, id FROM brahma_rows WHERE substr(tbl, 1, 8) = 'sachiva_' ORDER BY hlc",
+            [],
+        )?)
+    }
+
+    /// When each device last changed anything this device has seen
+    /// (Unix milliseconds, from its newest stamp), by device id.
+    pub fn last_seen(&self) -> Result<BTreeMap<String, i64>, SyncError> {
+        let mut st = self.conn.prepare("SELECT hlc FROM brahma_rows")?;
+        let mut out: BTreeMap<String, i64> = BTreeMap::new();
+        for hlc in st.query_map([], |r| r.get::<_, String>(0))? {
+            let hlc = hlc?;
+            let (Some(d), Some(ms)) = (writer(&hlc), hlc.split('-').next().and_then(|m| m.parse::<i64>().ok())) else {
+                continue;
+            };
+            let e = out.entry(d.to_string()).or_insert(ms);
+            *e = (*e).max(ms);
+        }
+        Ok(out)
+    }
+
     /// After signing out: forget the inbox and held rows with the rest of
     /// the synced rows.
     pub fn reset(&self) -> Result<(), SyncError> {
         self.conn.execute_batch("DELETE FROM sachiva_inbox; DELETE FROM sachiva_held; DELETE FROM sachiva_clash;")?;
         Ok(())
+    }
+}
+
+/// A device as other devices see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceRow {
+    pub id: String,
+    pub name: String,
+    /// `android`, `linux`, `windows`, `macos`.
+    pub kind: String,
+}
+
+/// The longest device name.
+pub const NAME_MAX: usize = 40;
+
+/// A name fit to keep: trimmed, one line, at most [`NAME_MAX`] characters.
+pub fn clean_name(name: &str) -> Result<String, SyncError> {
+    let name: String = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() {
+        return Err(SyncError::Message("Give this device a name.".into()));
+    }
+    if name.chars().count() > NAME_MAX {
+        return Err(SyncError::Message(format!("Keep the name to {NAME_MAX} characters.")));
+    }
+    Ok(name)
+}
+
+/// Every Sachiva device's row, by id.
+pub fn devices(sync: &SyncStore) -> Result<Vec<DeviceRow>, SyncError> {
+    Ok(sync
+        .rows(DEVICE_TABLE)?
+        .into_iter()
+        .map(|r| DeviceRow { name: r.text("name").to_string(), kind: r.text("kind").to_string(), id: r.id })
+        .filter(|d| !d.name.is_empty())
+        .collect())
+}
+
+/// Device names by id.
+pub fn device_names(sync: &SyncStore) -> Result<BTreeMap<String, String>, SyncError> {
+    Ok(devices(sync)?.into_iter().map(|d| (d.id, d.name)).collect())
+}
+
+/// Write this device's row: its name and kind. `false` when it already
+/// says exactly that.
+pub fn put_device(sync: &mut SyncStore, name: &str, kind: &str) -> Result<bool, SyncError> {
+    let name = clean_name(name)?;
+    let me = sync.device_id().to_string();
+    if sync.get(DEVICE_TABLE, &me)?.is_some_and(|r| !r.deleted && r.text("name") == name && r.text("kind") == kind) {
+        return Ok(false);
+    }
+    let mut v = Map::new();
+    v.insert("name".into(), json!(name));
+    v.insert("kind".into(), json!(kind));
+    v.insert(COLUMN_V.into(), json!(FORMAT));
+    sync.put(DEVICE_TABLE, &me, v)?;
+    Ok(true)
+}
+
+/// "this device" for `None`, else the device's name, or "another device
+/// (3f2a)" when it has not named itself.
+pub fn device_words(device: Option<&str>, names: &BTreeMap<String, String>) -> String {
+    match device {
+        None => "this device".into(),
+        Some(d) => match names.get(d) {
+            Some(n) => n.clone(),
+            None => format!("another device ({})", d.get(..4).unwrap_or(d)),
+        },
     }
 }
 

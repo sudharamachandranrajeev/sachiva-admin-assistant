@@ -15,7 +15,7 @@ use sachiva_core::store::sync::RowData;
 use sachiva_core::store::{Store, open_keyed};
 
 use super::bridge::{Bridge, FORMAT};
-use super::{Cycle, Local, push_with};
+use super::{Cycle, Local, Start, first_sync_with, push_with};
 
 pub const DEK: [u8; 32] = [7; 32];
 pub const OWNER: &str = "owner-test";
@@ -160,6 +160,30 @@ impl Device {
         push_with(true, &self.store, &self.bridge, &mut self.sync, &msg, now(), force, |s| {
             SyncEngine::new(s, server, DEK, OWNER).run().map(drop)
         })
+    }
+
+    /// Answer the first-sync question. "Use the account's data" backs up to
+    /// `backup.db` in the device's folder first.
+    pub fn first(&mut self, server: &Mem, start: Start) -> Cycle {
+        let msg = self.store.borrow().work_log_message(&UTC, now()).unwrap();
+        let backup = self.dir.path().join("backup.db");
+        let store = &self.store;
+        first_sync_with(
+            start,
+            store,
+            &self.bridge,
+            &mut self.sync,
+            &msg,
+            now(),
+            || {
+                store
+                    .borrow()
+                    .export(&backup, sachiva_core::store::Secret::Key(&KEY))
+                    .map_err(|e| SyncError::Message(e.to_string()))
+            },
+            |s| SyncEngine::new(s, server.clone(), DEK, OWNER).run().map(drop),
+        )
+        .unwrap()
     }
 
     /// Every synced record here, read the way the bridge reads them.

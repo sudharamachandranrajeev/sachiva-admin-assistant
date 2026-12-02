@@ -74,6 +74,15 @@ impl<R: Runtime> Device<R> {
         Ok(())
     }
 
+    /// Opens the Tailscale app. False when it is not installed.
+    pub fn open_tailscale(&self) -> Result<bool> {
+        #[derive(Deserialize)]
+        struct Reply {
+            opened: bool,
+        }
+        Ok(self.0.run_mobile_plugin::<Reply>("openTailscale", ())?.opened)
+    }
+
     /// GET a page from Sachiva's GitHub releases (Kotlin refuses any other address).
     pub fn fetch_text(&self, url: &str) -> Result<String> {
         #[derive(Deserialize)]

@@ -94,7 +94,9 @@ fn every_kind_of_record_has_a_table() {
         assert_eq!(entity(&table(e)), Some(*e));
     }
     assert!(t.write.contains(TABLE));
-    assert_eq!(t.write.len(), ENTITIES.len() + 1);
+    assert!(t.write.contains(DEVICE_TABLE));
+    assert_eq!(t.write.len(), ENTITIES.len() + 2);
+    assert_eq!(entity(DEVICE_TABLE), None, "device names are not store records");
     assert_eq!(entity(TABLE), None);
     assert_eq!(entity("sachiva_inbox"), None);
     assert_eq!(entity("sachiva_history"), None);
@@ -499,11 +501,18 @@ fn signing_out_forgets_the_synced_rows_and_stops_queueing() {
     assert_eq!(b.bridge.inbox().unwrap(), 0);
     b.store.borrow_mut().save(&Task::new("Only here", now()), now()).unwrap();
     assert_eq!(b.store.borrow().queued().unwrap(), 0);
-    // Signing in again pulls everything once more and queues again.
+    // Signing in again: this device holds records, so it asks first.
     let c = b.cycle(&server, true);
-    assert_eq!(c.applied, 1);
+    assert_eq!(c.pushed, Pushed::NeedsChoice);
+    assert!(!c.synced && !b.store.borrow().sync_enabled().unwrap());
+    // Merge pulls everything once more and queues again.
+    let c = b.first(&server, crate::sync::Start::Merge);
+    assert!(c.applied >= 1);
     assert!(b.store.borrow().sync_enabled().unwrap());
-    assert_eq!(c.pushed, Pushed::Synced { wrote: true });
+    assert!(c.synced && matches!(c.pushed, Pushed::Synced { .. }));
+    assert_eq!(b.store.borrow().queued().unwrap(), 0, "and sent");
+    a.cycle(&server, true);
+    assert!(a.store.borrow().tasks().unwrap().iter().any(|t| t.title == "Only here"));
 }
 
 /// "Changes replaced on another device" on `d`.
@@ -590,7 +599,8 @@ fn clinic(a: &mut Device, b: &mut Device, server: &Mem) -> (Slot, Slot, Ref, Ref
 
 fn clashes(d: &Device) -> Vec<crate::clinic::ClashView> {
     let s = d.store.borrow();
-    let by = |e: &str, id: &str| crate::sync::device_words(Bridge::written_by(&d.sync, e, id).unwrap().as_deref());
+    let names = device_names(&d.sync).unwrap();
+    let by = |e: &str, id: &str| device_words(Bridge::written_by(&d.sync, e, id).unwrap().as_deref(), &names);
     crate::clinic::clash_views(
         &s.clinic_clashes().unwrap(),
         &s.clinic_slots().unwrap(),
@@ -777,6 +787,7 @@ fn a_priority_level_lost_to_another_device_falls_back_to_the_default() {
 fn a_record_from_a_newer_sachiva_cannot_be_edited_here() {
     let server = Mem::default();
     let mut a = Device::new();
+    a.cycle(&server, true);
     let t = Task::new("Order gloves", now());
     a.store.borrow_mut().save(&t, now()).unwrap();
     a.cycle(&server, true);

@@ -143,6 +143,13 @@ fn status(state: State<App>) -> StatusView {
     }
 }
 
+/// This device's id, which its focus sessions carry. It changes once, at
+/// the first sync, to the sync client's id.
+#[tauri::command]
+fn this_device(state: State<App>) -> CommandResult<String> {
+    state.with(|s| s.device_id())
+}
+
 #[tauri::command]
 fn setup_done(state: State<App>) -> CommandResult<()> {
     state.with(|s| s.set("setup.done", &true))
@@ -402,6 +409,7 @@ fn open_battery_settings(app: AppHandle) -> CommandResult<()> {
 fn changed(app: &AppHandle) {
     let _ = app.emit("changed", ());
     share::poke(app);
+    sync::poke(app);
     #[cfg(mobile)]
     schedule_alarms(app);
 }
@@ -570,7 +578,11 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
     }
     tray.on_menu_event(|app, e| match e.id.as_ref() {
         "open" => show(app),
-        "quit" => app.exit(0),
+        "quit" => {
+            // Send what waits first, but never hold up quitting for long.
+            sync::flush_before_exit(app, std::time::Duration::from_secs(5));
+            app.exit(0)
+        }
         _ => {}
     })
     .on_tray_icon_event(|tray, e| {
@@ -635,6 +647,8 @@ pub fn run() {
             // Refreshes the shared work log now and after changes; idle
             // until the user turns on the file or signs in to sync.
             share::start(&handle);
+            // Syncs records in the background once signed in; idle before.
+            sync::start(&handle);
             #[cfg(desktop)]
             {
                 use tauri_plugin_autostart::ManagerExt;
@@ -671,12 +685,21 @@ pub fn run() {
         .on_window_event(|window, event| {
             // Closing the window keeps Sachiva in the tray, so reminders still arrive.
             #[cfg(desktop)]
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    sync::flush(window.app_handle());
+                }
+                tauri::WindowEvent::Focused(true) => sync::resumed(window.app_handle()),
+                _ => {}
             }
             #[cfg(mobile)]
-            let _ = (window, event);
+            match event {
+                tauri::WindowEvent::Suspended => sync::flush(window.app_handle()),
+                tauri::WindowEvent::Resumed => sync::resumed(window.app_handle()),
+                _ => {}
+            }
         })
         .invoke_handler(tauri::generate_handler![
             status,
@@ -741,6 +764,12 @@ pub fn run() {
             sync::sync_restore_replaced,
             sync::sync_dismiss_replaced,
             sync::sync_pull,
+            sync::sync_first,
+            sync::sync_devices,
+            sync::sync_check,
+            sync::sync_rename_device,
+            sync::sync_open_tailscale,
+            this_device,
             clinic::clinic_clashes,
             clinic::resolve_clinic_clash,
             sync::sync_sign_out,

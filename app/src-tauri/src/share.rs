@@ -1,10 +1,10 @@
 //! "Share with Udyoga and Vidya" on the Work log page: the file route, and
-//! the worker that keeps the file and the Brahma sync row up to date.
+//! the worker that keeps the file up to date.
 //!
 //! Every change pokes the worker. Once the data has been quiet for a few
-//! seconds it builds the message once, rewrites the file if the user turned
-//! on "Keep it up to date", and syncs the row if the user signed in. When
-//! neither is on it does nothing at all.
+//! seconds it rewrites the file if the user turned on "Keep it up to date";
+//! otherwise it does nothing at all. Brahma sync (the shared row with the
+//! rest) has its own worker in [`crate::sync`].
 
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
@@ -102,21 +102,15 @@ pub fn start(app: &AppHandle) {
     });
 }
 
-/// Rewrite the file (if kept up to date) and sync the row (if signed in).
+/// Rewrite the file, if kept up to date.
 fn refresh(app: &AppHandle) {
     let dir = app.state::<App>().dir.clone();
     let mut settings = FileShare::load(&dir);
-    let signed_in = sync::signed_in(app);
-    if !settings.auto() && !signed_in {
+    if !settings.auto() {
         return;
     }
     let Ok(msg) = message(app) else { return };
-    if settings.auto() {
-        let _ = write_file(app, &mut settings, &msg);
-    }
-    if signed_in {
-        let _ = sync::run(app, &msg, false);
-    }
+    let _ = write_file(app, &mut settings, &msg);
 }
 
 #[derive(Debug, Serialize)]

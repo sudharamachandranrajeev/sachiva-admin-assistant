@@ -11,8 +11,15 @@
 //! `sync.db` too.
 //!
 //! The checker runs over the whole work-log message again before each write.
+//!
+//! A background worker ([`start`], timing in [`cadence`]) syncs a few
+//! seconds after each change, on opening and coming back, when the window
+//! is hidden, and every 15 minutes, backing off while the server cannot be
+//! reached. Each device names itself in the account table `sachiva_device`
+//! (the server's device list has ids only).
 
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use brahma_sync::links::BrahmaLink;
 use brahma_sync::pairing::JoinTicket;
@@ -24,14 +31,16 @@ use sachiva_core::worklog::share::{self, COLUMN_LOG, COLUMN_SOURCE, COLUMN_UPDAT
 use sachiva_core::worklog::star::Located;
 use serde::Serialize;
 use serde_json::{Map, json};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_sachiva_device::DeviceExt;
 
 use crate::{App, CommandResult, err};
 
 pub mod bridge;
+pub mod cadence;
 
 use bridge::{Bridge, Staged};
+use cadence::{Cadence, Outcome, Run};
 
 const SYNC_FILE: &str = "sync.db";
 /// The app name Brahma sync files its secrets under: `sachiva.sync.dek`.
@@ -151,6 +160,10 @@ pub enum Pushed {
     Unchanged,
     /// Synced; `wrote` is false when the row was already up to date.
     Synced { wrote: bool },
+    /// Sync is off here and this device already holds records: nothing is
+    /// sent until the user picks Merge or Use the account's data
+    /// ([`first_sync_with`]).
+    NeedsChoice,
 }
 
 /// What one sync did.
@@ -237,13 +250,21 @@ pub fn push_with(
     if !signed_in {
         return Ok(Cycle::not_signed_in());
     }
-    let staged: Staged = local.local(|s| {
+    // A device with no records just starts; one with records waits for
+    // the user's choice.
+    let staged: Option<Staged> = local.local(|s| {
         s.set_device_id(store.device_id()).map_err(store_err)?;
         if !s.sync_enabled().map_err(store_err)? {
+            if s.has_synced_records().map_err(store_err)? {
+                return Ok(None);
+            }
             s.set_sync_enabled(true).map_err(store_err)?;
         }
-        bridge.stage(s, store)
+        bridge.stage(s, store).map(Some)
     })?;
+    let Some(staged) = staged else {
+        return Ok(Cycle { pushed: Pushed::NeedsChoice, synced: false, applied: 0, held: 0 });
+    };
     let log = stage(store, msg, now)?;
     let wrote = *log.as_ref().unwrap_or(&false);
     let ask = force || wrote || staged.wrote > 0 || store.pending()? > 0;
@@ -259,6 +280,64 @@ pub fn push_with(
         Ok(wrote) => Pushed::Synced { wrote },
     };
     Ok(Cycle { pushed, synced: ask, applied: applied.applied, held: applied.held })
+}
+
+/// The first sync on a device that already holds records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Start {
+    /// Keep both: the account's records come in, and every record here
+    /// goes out. Where both hold the same record, the account's copy is
+    /// kept.
+    Merge,
+    /// Back up, clear the records here, and take the account's.
+    UseAccount,
+}
+
+/// Answer the first-sync question, then sync as usual.
+///
+/// 1. Every Sachiva row `sync.db` already holds goes back in the inbox
+///    (after a restore the cursors are past them), and the server is asked
+///    for the rest. If that fails nothing here has changed: the question
+///    stays.
+/// 2. Merge: the account's records are written here, then every record
+///    here is queued; one already the same as the account's is not sent
+///    again, and ids are unique, so nothing doubles.
+///    Use the account's data: `backup` runs first (no backup, no change),
+///    then the records here are cleared and the account's written.
+/// 3. Sync is on from now, and one ordinary cycle sends what is queued.
+#[allow(clippy::too_many_arguments)]
+pub fn first_sync_with(
+    start: Start,
+    local: &impl Local,
+    bridge: &Bridge,
+    store: &mut SyncStore,
+    msg: &Message,
+    now: Timestamp,
+    backup: impl FnOnce() -> Result<(), SyncError>,
+    mut sync: impl FnMut(&mut SyncStore) -> Result<(), SyncError>,
+) -> Result<Cycle, SyncError> {
+    local.local(|s| s.set_device_id(store.device_id()).map_err(store_err))?;
+    bridge.queue_known()?;
+    sync(store)?;
+    if start == Start::UseAccount {
+        backup()?;
+    }
+    let applied = local.local(|s| {
+        if start == Start::UseAccount {
+            s.clear_synced_records().map_err(store_err)?;
+        }
+        let applied = bridge.apply(s, store)?;
+        s.set_sync_enabled(true).map_err(store_err)?;
+        if start == Start::Merge {
+            s.enqueue_all().map_err(store_err)?;
+        }
+        Ok(applied)
+    })?;
+    let mut cycle = push_with(true, local, bridge, store, msg, now, false, sync)?;
+    cycle.applied += applied.applied;
+    cycle.held += applied.held;
+    Ok(cycle)
 }
 
 type DeviceAccount = Account<DeviceSecrets<DeviceKeyring>>;
@@ -308,8 +387,92 @@ fn client() -> Option<reqwest::blocking::Client> {
         .ok()
 }
 
-fn device_name() -> String {
-    format!("Sachiva ({})", platform())
+/// Ask a server what it is (its health page), with the phone's roots on
+/// Android.
+fn connect(server: &str) -> Result<brahma_sync::WorkerApi, SyncError> {
+    #[cfg(target_os = "android")]
+    let c = client();
+    #[cfg(not(target_os = "android"))]
+    let c = None;
+    brahma_sync::WorkerApi::connect(server, c)
+}
+
+/// "Android phone", "Linux computer", … for a device kind.
+pub fn kind_words(kind: &str) -> &'static str {
+    match kind {
+        "android" => "Android phone",
+        "windows" => "Windows computer",
+        "macos" => "Mac",
+        "linux" => "Linux computer",
+        _ => "Device",
+    }
+}
+
+/// The computer's own name, if it has one that reads well.
+fn hostname() -> Option<String> {
+    let raw = if cfg!(target_os = "windows") {
+        std::env::var("COMPUTERNAME").ok()
+    } else if cfg!(target_os = "android") {
+        None
+    } else {
+        std::fs::read_to_string("/proc/sys/kernel/hostname")
+            .or_else(|_| std::fs::read_to_string("/etc/hostname"))
+            .ok()
+            .or_else(|| std::env::var("HOSTNAME").ok())
+    };
+    raw.and_then(|h| bridge::clean_name(&h).ok()).filter(|h| h != "localhost")
+}
+
+/// Where this device's chosen name is kept (in `sachiva.db`, on this device
+/// only: it survives signing out).
+const NAME_KEY: &str = "device.name";
+
+/// This device's name: the one the user chose, else the computer's name,
+/// else "Android phone" / "Linux computer".
+fn this_name(app: &AppHandle) -> String {
+    app.state::<App>()
+        .with(|s| s.get::<String>(NAME_KEY))
+        .ok()
+        .flatten()
+        .or_else(hostname)
+        .unwrap_or_else(|| kind_words(platform()).to_string())
+}
+
+/// What went wrong on the last try, for the status line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Problem {
+    /// The server did not answer: most likely no network.
+    Offline,
+    /// The server, on a Tailscale address, did not answer.
+    Tailscale,
+    /// Something else (the message says what).
+    Error,
+}
+
+/// Whether a server address is on a Tailscale network: a `*.ts.net` name
+/// or an address in 100.64.0.0/10.
+pub fn tailnet(server: &str) -> bool {
+    let rest = server.split_once("://").map_or(server, |(_, r)| r);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
+    let host = host.split(':').next().unwrap_or("").trim_end_matches('.').to_ascii_lowercase();
+    if host.ends_with(".ts.net") {
+        return true;
+    }
+    match host.parse::<std::net::Ipv4Addr>() {
+        Ok(ip) => ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]),
+        Err(_) => false,
+    }
+}
+
+/// Sort an error into a [`Problem`].
+pub fn problem(error: &str, server: Option<&str>) -> Problem {
+    if error.contains("Sync server unreachable") {
+        if server.is_some_and(tailnet) { Problem::Tailscale } else { Problem::Offline }
+    } else {
+        Problem::Error
+    }
 }
 
 /// The device key, once Sachiva is unlocked.
@@ -357,7 +520,7 @@ fn sync_state(app: &AppHandle) -> CommandResult<MutexGuard<'_, SyncInner>> {
     st.inner.lock().map_err(err)
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncView {
     signed_in: bool,
@@ -368,6 +531,8 @@ pub struct SyncView {
     join_code: Option<String>,
     last_sync: Option<String>,
     last_error: Option<String>,
+    /// What kind of trouble `last_error` is.
+    problem: Option<Problem>,
     /// Changes waiting to be sent.
     pending: i64,
     /// Records from other devices held back: made by a newer Sachiva.
@@ -376,6 +541,11 @@ pub struct SyncView {
     replaced: usize,
     /// Booking clashes to settle.
     clashes: usize,
+    /// Signed in, but this device holds records and sync waits for Merge or
+    /// Use the account's data.
+    needs_choice: bool,
+    /// This device's name, as the others see it.
+    device_name: String,
 }
 
 fn view(app: &AppHandle, s: &mut SyncInner) -> CommandResult<SyncView> {
@@ -383,18 +553,31 @@ fn view(app: &AppHandle, s: &mut SyncInner) -> CommandResult<SyncView> {
     let account = s.account(app)?;
     let session = account.session().ok().flatten();
     let signed_in = account.signed_in().unwrap_or(false);
+    let state = app.state::<App>();
+    let (queued, needs_choice) = state
+        .with(|st| {
+            let on = st.sync_enabled()?;
+            Ok((st.queued()? as i64, !on && st.has_synced_records()?))
+        })
+        .unwrap_or((0, false));
+    let server = session.as_ref().map(|x| x.server.clone());
     Ok(SyncView {
         signed_in,
-        server: session.as_ref().map(|x| x.server.clone()),
+        problem: s.last_error.as_deref().map(|e| problem(e, server.as_deref())),
+        server,
         email: session.map(|x| x.email),
         needs_recovery: s.needs_recovery,
         join_code: s.ticket.as_ref().map(|t| t.code.clone()),
         last_sync: store.local_setting(LAST_SYNC).ok().flatten(),
         last_error: s.last_error.clone(),
-        pending: store.pending().unwrap_or(0),
+        // Staged changes stay in the store's queue until the server holds
+        // them, so the larger count is the one still waiting.
+        pending: queued.max(store.pending().unwrap_or(0)),
         held: open_bridge(app).and_then(|b| b.held().map_err(err)).map(|h| h.len()).unwrap_or(0),
         replaced: replaced_list(app).map(|r| r.len()).unwrap_or(0),
-        clashes: app.state::<App>().with(|s| s.clinic_clashes()).map(|c| c.len()).unwrap_or(0),
+        clashes: state.with(|s| s.clinic_clashes()).map(|c| c.len()).unwrap_or(0),
+        needs_choice: signed_in && needs_choice,
+        device_name: this_name(app),
     })
 }
 
@@ -403,20 +586,13 @@ fn has_sync_data(app: &AppHandle) -> bool {
     app.state::<App>().dir.join(SYNC_FILE).exists()
 }
 
-/// "this device", or "another device (3f2a)" for a device id.
-pub fn device_words(device: Option<&str>) -> String {
-    match device {
-        None => "this device".into(),
-        Some(d) => format!("another device ({})", d.get(..4).unwrap_or(d)),
-    }
-}
-
 /// Names the device that last wrote a record, for the clash card.
 pub fn writers(app: &AppHandle) -> impl Fn(&str, &str) -> String + use<> {
     let store = if has_sync_data(app) { open_store(app).ok() } else { None };
+    let names = store.as_ref().and_then(|s| bridge::device_names(s).ok()).unwrap_or_default();
     move |entity, id| {
         let by = store.as_ref().and_then(|s| Bridge::written_by(s, entity, id).ok().flatten());
-        device_words(by.as_deref())
+        bridge::device_words(by.as_deref(), &names)
     }
 }
 
@@ -433,18 +609,11 @@ pub fn reviewed(app: &AppHandle) {
     })();
 }
 
-/// Sync now, in the background, if signed in: after a clinic outcome, so
-/// another device offering the same slot hears of it at once.
+/// Sync now, in the background: after a clinic outcome, so another device
+/// offering the same slot hears of it at once.
 pub fn soon(app: &AppHandle) {
-    if !signed_in(app) {
-        return;
-    }
-    let app = app.clone();
-    std::thread::spawn(move || {
-        if let Ok(msg) = crate::share::message(&app) {
-            let _ = run(&app, &msg, false);
-        }
-    });
+    poke(app);
+    flush(app);
 }
 
 fn replaced_list(app: &AppHandle) -> CommandResult<Vec<bridge::Replaced>> {
@@ -468,20 +637,15 @@ async fn blocking<T: Send + 'static>(
 /// Sachiva is locked.
 pub fn signed_in(app: &AppHandle) -> bool {
     // No sync.db yet: the user never opened Sync, so do not make one.
-    if !app.state::<App>().dir.join(SYNC_FILE).exists() {
+    if !has_sync_data(app) {
         return false;
     }
     (|| -> CommandResult<bool> { sync_state(app)?.account(app)?.signed_in().map_err(err) })().unwrap_or(false)
 }
 
-/// Push this message. Errors and held messages are kept for the status line.
-pub fn run(app: &AppHandle, msg: &Message, force: bool) -> CommandResult<Pushed> {
-    let mut store = open_store(app)?;
-    let bridge = open_bridge(app)?;
-    let mut s = sync_state(app)?;
-    let state = app.state::<App>();
-    let result = push(s.account(app)?, state.inner(), &bridge, &mut store, msg, Timestamp::now(), force);
-    match &result {
+/// Keep the outcome of a cycle for the status line.
+fn note(app: &AppHandle, store: &SyncStore, s: &mut SyncInner, result: &Result<Cycle, SyncError>) {
+    match result {
         Ok(c) => {
             if c.synced {
                 let _ = store.set_local_setting(LAST_SYNC, &iso(Timestamp::now()));
@@ -490,29 +654,154 @@ pub fn run(app: &AppHandle, msg: &Message, force: bool) -> CommandResult<Pushed>
                 Pushed::Held(n) => Some(format!(
                     "Work log not shared: the checker found {n} thing(s) that may identify someone. It did not leave Sachiva."
                 )),
-                Pushed::NotSignedIn => s.last_error.take(),
+                Pushed::NotSignedIn | Pushed::NeedsChoice => s.last_error.take(),
                 _ => None,
             };
         }
         Err(e) => s.last_error = Some(e.to_string()),
     }
-    drop(s);
     if result.as_ref().is_ok_and(|c| c.applied > 0) {
         crate::changed(app);
     }
-    result.map(|c| c.pushed).map_err(err)
 }
 
-/// Build the message now and push it, asking the server even when nothing
-/// changed: after signing in, and for Sync now.
-fn run_now(app: &AppHandle) -> CommandResult<Pushed> {
-    let msg = crate::share::message(app)?;
-    run(app, &msg, true)
+/// One sync cycle with this message. Errors and held messages are kept for
+/// the status line.
+pub fn run(app: &AppHandle, msg: &Message, force: bool) -> CommandResult<Cycle> {
+    let mut store = open_store(app)?;
+    let bridge = open_bridge(app)?;
+    let mut s = sync_state(app)?;
+    let state = app.state::<App>();
+    let account = s.account(app)?;
+    if account.signed_in().unwrap_or(false) {
+        let _ = bridge::put_device(&mut store, &this_name(app), platform());
+    }
+    let result = push(account, state.inner(), &bridge, &mut store, msg, Timestamp::now(), force);
+    note(app, &store, &mut s, &result);
+    drop(s);
+    result.map_err(err)
 }
+
+/// Build the message now and sync, asking the server even when nothing
+/// changed: after signing in, and for Sync now. The background timing
+/// starts again from here.
+fn run_now(app: &AppHandle) -> CommandResult<Pushed> {
+    let started = Instant::now();
+    let msg = crate::share::message(app)?;
+    let result = run(app, &msg, true);
+    record(app, started, outcome(&result));
+    result.map(|c| c.pushed)
+}
+
+// ---- Background sync ----
+
+/// The background sync's timing ([`cadence::Cadence`]) and its wake-up.
+#[derive(Clone, Default)]
+pub struct Worker(Arc<(Mutex<Cadence>, Condvar)>);
+
+fn cadence(app: &AppHandle, f: impl FnOnce(&mut Cadence, Instant)) {
+    let Some(w) = app.try_state::<Worker>() else { return };
+    let (lock, cv) = &*w.0;
+    if let Ok(mut c) = lock.lock() {
+        f(&mut c, Instant::now());
+        cv.notify_one();
+    }
+}
+
+/// Something synced changed: send it after a short quiet time.
+pub fn poke(app: &AppHandle) {
+    cadence(app, |c, now| c.changed(now));
+}
+
+/// Send what waits now: the window is being hidden or closed.
+pub fn flush(app: &AppHandle) {
+    cadence(app, |c, _| c.flush());
+}
+
+/// The app came back to the front: sync if it has been a while.
+pub fn resumed(app: &AppHandle) {
+    cadence(app, |c, now| c.resumed(now));
+}
+
+fn record(app: &AppHandle, started: Instant, outcome: Outcome) {
+    cadence(app, |c, now| c.done(started, now, outcome));
+}
+
+fn outcome<E>(result: &Result<Cycle, E>) -> Outcome {
+    match result {
+        Ok(c) if matches!(c.pushed, Pushed::NotSignedIn | Pushed::NeedsChoice) => Outcome::Off,
+        Ok(c) if c.synced => Outcome::Synced,
+        Ok(_) => Outcome::Idle,
+        Err(_) => Outcome::Failed,
+    }
+}
+
+/// One background cycle. Never runs for a device that is not signed in.
+fn background(app: &AppHandle, run_kind: Run) -> Outcome {
+    if !signed_in(app) {
+        return Outcome::Off;
+    }
+    let Ok(msg) = crate::share::message(app) else { return Outcome::Off };
+    let result = run(app, &msg, run_kind == Run::Force);
+    outcome(&result)
+}
+
+/// Start the background sync. It asks the server once now (if signed in),
+/// then follows [`cadence`]. Edits never wait for it.
+pub fn start(app: &AppHandle) {
+    let worker = Worker::default();
+    app.manage(worker.clone());
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let (lock, cv) = &*worker.0;
+        loop {
+            let Ok(mut c) = lock.lock() else { return };
+            let kind = loop {
+                let now = Instant::now();
+                if let Some(k) = c.due(now) {
+                    break k;
+                }
+                let wait = c.wait(now);
+                c = cv.wait_timeout(c, wait).unwrap_or_else(|e| e.into_inner()).0;
+            };
+            drop(c);
+            let started = Instant::now();
+            let outcome = background(&app, kind);
+            if let Ok(mut c) = lock.lock() {
+                c.done(started, Instant::now(), outcome);
+            }
+            if matches!(outcome, Outcome::Synced | Outcome::Failed) {
+                let _ = app.emit("sync", ());
+            }
+        }
+    });
+}
+
+/// Before quitting: send what waits, for at most `limit`.
+pub fn flush_before_exit(app: &AppHandle, limit: Duration) {
+    if !signed_in(app) {
+        return;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(background(&app, Run::Send));
+    });
+    let _ = rx.recv_timeout(limit);
+}
+
+// ---- Commands ----
 
 #[tauri::command]
 pub async fn sync_status(app: AppHandle) -> CommandResult<SyncView> {
-    blocking(app, |app| view(app, &mut *sync_state(app)?)).await
+    blocking(app, |app| {
+        // Never opened Sync: say so without making sync.db.
+        if !has_sync_data(app) {
+            return Ok(SyncView { device_name: this_name(app), ..Default::default() });
+        }
+        view(app, &mut *sync_state(app)?)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -574,7 +863,8 @@ pub async fn sync_link(app: AppHandle, link: String) -> CommandResult<LinkDone> 
                 ("moved", None)
             }
             BrahmaLink::Pair(p) => {
-                let ticket = s.account(app)?.request_join(&p, &device_name()).map_err(err)?;
+                let name = this_name(app);
+                let ticket = s.account(app)?.request_join(&p, &name).map_err(err)?;
                 s.ticket = Some(ticket);
                 ("pair", None)
             }
@@ -613,6 +903,39 @@ pub async fn sync_join_check(app: AppHandle) -> CommandResult<SyncView> {
 pub async fn sync_cancel_join(app: AppHandle) -> CommandResult<()> {
     sync_state(&app)?.ticket = None;
     Ok(())
+}
+
+/// The first sync on a device that already has records: Merge, or Use the
+/// account's data (a backup is made first).
+#[tauri::command]
+pub async fn sync_first(app: AppHandle, start: Start) -> CommandResult<SyncView> {
+    blocking(app, move |app| {
+        let started = Instant::now();
+        let msg = crate::share::message(app)?;
+        let mut store = open_store(app)?;
+        let bridge = open_bridge(app)?;
+        let mut s = sync_state(app)?;
+        let state = app.state::<App>();
+        let account = s.account(app)?;
+        if !account.signed_in().map_err(err)? {
+            return Err("Sign in to sync first.".into());
+        }
+        let _ = bridge::put_device(&mut store, &this_name(app), platform());
+        let backup = || state.backup_before_sync().map(drop).map_err(SyncError::Message);
+        let result = first_sync_with(start, state.inner(), &bridge, &mut store, &msg, Timestamp::now(), backup, |st| {
+            if let Some(mut engine) = account.engine(st)? {
+                engine.run()?;
+            }
+            Ok(())
+        });
+        note(app, &store, &mut s, &result);
+        drop(s);
+        record(app, started, outcome(&result));
+        result.map_err(err)?;
+        crate::changed(app);
+        view(app, &mut *sync_state(app)?)
+    })
+    .await
 }
 
 /// "Changes replaced on another device", newest first.
@@ -678,6 +1001,165 @@ pub async fn sync_now(app: AppHandle) -> CommandResult<SyncView> {
     .await
 }
 
+/// One device of the account, for Settings > Sync.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceView {
+    pub id: String,
+    pub name: String,
+    /// "Android phone", "Linux computer", …
+    pub kind: String,
+    /// When it last changed anything this device has seen, or for this
+    /// device, when it last synced (UTC, ISO 8601).
+    pub last_seen: Option<String>,
+    pub this: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Devices {
+    pub devices: Vec<DeviceView>,
+    /// Devices on the account with no Sachiva name: other Brahma apps
+    /// (Udyoga, Vidya) or a Sachiva that has not synced since updating.
+    pub others: usize,
+    /// Whether the server answered (else the list is what this device knows).
+    pub reached: bool,
+    pub error: Option<String>,
+}
+
+/// The account's Sachiva devices, this one first, then the most recently
+/// seen. `server` is the server's device list, when it answered.
+pub fn device_list(
+    rows: &[bridge::DeviceRow],
+    server: Option<&[String]>,
+    seen: &std::collections::BTreeMap<String, i64>,
+    me: &str,
+    my_name: &str,
+    last_sync: Option<&str>,
+) -> (Vec<DeviceView>, usize) {
+    let when = |id: &str| seen.get(id).and_then(|ms| Timestamp::from_millisecond(*ms).ok()).map(iso);
+    let mut out: Vec<DeviceView> = rows
+        .iter()
+        .filter(|d| d.id != me)
+        .map(|d| DeviceView {
+            id: d.id.clone(),
+            name: d.name.clone(),
+            kind: kind_words(&d.kind).to_string(),
+            last_seen: when(&d.id),
+            this: false,
+        })
+        .collect();
+    out.sort_by(|a, b| b.last_seen.cmp(&a.last_seen).then_with(|| a.name.cmp(&b.name)));
+    out.insert(
+        0,
+        DeviceView {
+            id: me.to_string(),
+            name: my_name.to_string(),
+            kind: kind_words(platform()).to_string(),
+            last_seen: last_sync.map(str::to_string),
+            this: true,
+        },
+    );
+    let others = server.map_or(0, |ids| ids.iter().filter(|id| !out.iter().any(|d| &d.id == *id)).count());
+    (out, others)
+}
+
+/// The account's devices from the server (registered change logs).
+pub fn server_devices<S: SecretStore>(
+    account: &mut Account<S>,
+    store: &mut SyncStore,
+) -> Result<Vec<String>, SyncError> {
+    use brahma_sync::Remote;
+    match account.engine(store)? {
+        Some(mut engine) => engine.remote.devices(),
+        None => Err(SyncError::Message("Sign in to sync first.".into())),
+    }
+}
+
+#[tauri::command]
+pub async fn sync_devices(app: AppHandle) -> CommandResult<Devices> {
+    blocking(app, |app| {
+        let mut store = open_store(app)?;
+        let bridge = open_bridge(app)?;
+        let mut s = sync_state(app)?;
+        let server = server_devices(s.account(app)?, &mut store);
+        drop(s);
+        let rows = bridge::devices(&store).map_err(err)?;
+        let seen = bridge.last_seen().map_err(err)?;
+        let last = store.local_setting(LAST_SYNC).ok().flatten();
+        let (devices, others) = device_list(
+            &rows,
+            server.as_ref().ok().map(Vec::as_slice),
+            &seen,
+            store.device_id(),
+            &this_name(app),
+            last.as_deref(),
+        );
+        Ok(Devices { devices, others, reached: server.is_ok(), error: server.err().map(|e| e.to_string()) })
+    })
+    .await
+}
+
+/// What "Check connection" found.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Checked {
+    pub ok: bool,
+    /// The server's own name, when it answered.
+    pub name: Option<String>,
+    pub problem: Option<Problem>,
+    pub error: Option<String>,
+}
+
+/// Ask the sync server whether it is there (its health page), without
+/// syncing.
+#[tauri::command]
+pub async fn sync_check(app: AppHandle) -> CommandResult<Checked> {
+    blocking(app, |app| {
+        let server = {
+            let mut s = sync_state(app)?;
+            s.account(app)?.session().map_err(err)?.map(|x| x.server)
+        };
+        let Some(server) = server else { return Err("Sign in to sync first.".into()) };
+        Ok(match connect(&server) {
+            Ok(api) => {
+                Checked { ok: true, name: Some(api.info.name).filter(|n| !n.is_empty()), problem: None, error: None }
+            }
+            Err(e) => {
+                let e = e.to_string();
+                Checked { ok: false, name: None, problem: Some(problem(&e, Some(&server))), error: Some(e) }
+            }
+        })
+    })
+    .await
+}
+
+/// Name this device for the others. Kept here when signed out too.
+#[tauri::command]
+pub async fn sync_rename_device(app: AppHandle, name: String) -> CommandResult<SyncView> {
+    blocking(app, move |app| {
+        let name = bridge::clean_name(&name).map_err(err)?;
+        app.state::<App>().with(|s| s.set(NAME_KEY, &name))?;
+        if signed_in(app) {
+            let mut store = open_store(app)?;
+            bridge::put_device(&mut store, &name, platform()).map_err(err)?;
+            soon(app);
+        }
+        if !has_sync_data(app) {
+            return Ok(SyncView { device_name: name, ..Default::default() });
+        }
+        view(app, &mut *sync_state(app)?)
+    })
+    .await
+}
+
+/// Android: open the Tailscale app. False when it is not installed (or
+/// on a computer).
+#[tauri::command]
+pub async fn sync_open_tailscale(app: AppHandle) -> CommandResult<bool> {
+    app.device().open_tailscale().map_err(err)
+}
+
 /// Sign out: forget the session and key on this device, and the synced
 /// rows. The account and the other devices keep theirs; records made here
 /// from now on stay here.
@@ -707,3 +1189,5 @@ pub async fn sync_sign_out(app: AppHandle) -> CommandResult<SyncView> {
 mod testkit;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod wiring_tests;

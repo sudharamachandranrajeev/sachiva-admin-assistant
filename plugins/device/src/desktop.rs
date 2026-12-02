@@ -121,6 +121,11 @@ impl<R: Runtime> Device<R> {
     pub fn open_battery_settings(&self) -> Result<()> {
         Ok(())
     }
+
+    /// Only Android opens Tailscale from Sachiva.
+    pub fn open_tailscale(&self) -> Result<bool> {
+        Ok(false)
+    }
 }
 
 /// Write a file only the current user can read.
