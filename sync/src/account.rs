@@ -413,8 +413,10 @@ impl<S: SecretStore> Account<S> {
             api.add_device(store.device_id(), &platform)?;
             store.set_local_setting("sync.registered", &s.server)?;
         }
-        let api = self.api.take().expect("signed_in_api kept it");
-        // The engine owns this connection; the next run makes a new one.
+        // The engine gets its own handle; the login stays here for the next
+        // run. Signing in on every run would soon meet the server's limit
+        // on logins (a few syncs a minute across an account's devices).
+        let api = self.api.clone().expect("signed_in_api kept it");
         Ok(Some(SyncEngine::new(store, api, *dek, &s.user_id)))
     }
 

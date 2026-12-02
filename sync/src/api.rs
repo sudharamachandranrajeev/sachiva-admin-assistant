@@ -46,6 +46,7 @@ pub struct ServerInfo {
     pub version: String,
 }
 
+#[derive(Clone)]
 pub struct WorkerApi {
     pub server: Url,
     pub info: ServerInfo,

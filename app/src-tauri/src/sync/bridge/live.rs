@@ -420,3 +420,253 @@ fn first_sync_of_5000_records_is_quick_enough() {
         assert!(steady.as_secs_f64() < 1.0, "a cycle with nothing to do took {steady:?}");
     }
 }
+
+/// B joins A's account by pairing: A shows the code, B asks, A allows.
+fn join(acc_a: &mut Account<MemorySecretStore>, d: &mut Device, name: &str) -> Account<MemorySecretStore> {
+    let mut offer = Offer::start(acc_a, pairing::LIFETIME, Instant::now()).unwrap();
+    let link = pair_link(&offer.link.to_string()).unwrap();
+    let mut acc = Account::new(MemorySecretStore::default(), APP, "linux");
+    let joining = Joining::start(&mut acc, &link, name, pairing::LIFETIME, Instant::now()).unwrap();
+    assert!(matches!(offer.check(acc_a, Instant::now()), Step::Asked { .. }));
+    offer.allow(acc_a, Instant::now()).unwrap();
+    let grant = wait_for_grant(&acc, &joining).unwrap().expect("A allowed");
+    acc.join(&joining.ticket, &grant, d.sync.device_id()).unwrap();
+    put_device(&mut d.sync, name, "linux").unwrap();
+    acc
+}
+
+/// Three devices in one account on a fresh server: A signs up, B and C pair.
+fn three(server: &Server) -> ([Device; 3], Vec<Account<MemorySecretStore>>) {
+    let mut d = [Device::new(), Device::new(), Device::new()];
+    let mut acc_a = Account::new(MemorySecretStore::default(), APP, "linux");
+    acc_a.sign_up(&server.url, EMAIL, PASSWORD, &server.setup, d[0].sync.device_id()).unwrap();
+    put_device(&mut d[0].sync, "Ward laptop", "linux").unwrap();
+    let acc_b = join(&mut acc_a, &mut d[1], "Office desk");
+    let acc_c = join(&mut acc_a, &mut d[2], "Home desk");
+    (d, vec![acc_a, acc_b, acc_c])
+}
+
+struct LiveNet(Vec<Account<MemorySecretStore>>);
+
+impl crate::sync::converge_tests::Net for LiveNet {
+    fn sync(&mut self, i: usize, d: &mut Device, force: bool) -> crate::sync::Cycle {
+        sync(&mut self.0[i], d, force)
+    }
+}
+
+/// The random-edit convergence check (see `converge_tests`) through a real
+/// server. `SACHIVA_SEEDS` sets how many (10 by default).
+#[test]
+#[ignore = "needs a local Brahma server and loopback allowed; run with --ignored"]
+fn three_devices_converge_after_random_edits_through_a_local_brahma_server() {
+    use crate::sync::converge_tests::{run_seeds, script, seeds};
+    let Some(home) = home_ts() else {
+        eprintln!("skipped: needs Node 24+ and BRAHMA_SERVER_TS");
+        return;
+    };
+    run_seeds(seeds(10), 80, |seed| {
+        let server = start(&home);
+        let (mut devices, accounts) = three(&server);
+        script(seed, 80, &mut devices, &mut LiveNet(accounts))
+    });
+}
+
+/// Pairing, a booking clash settled on a third device, undo, a reminder
+/// answer and the Friday prompt, across three devices on a real server.
+#[test]
+#[ignore = "needs a local Brahma server and loopback allowed; run with --ignored"]
+fn three_paired_devices_share_clashes_reminders_and_the_friday_prompt() {
+    use sachiva_core::clinic::{Entry, EntryState, Slot};
+    use sachiva_core::jiff::{SignedDuration, Timestamp};
+    use sachiva_core::reminders::{Ack, AckAction};
+    use sachiva_core::waitlist::WaitList;
+    use sachiva_core::worklog::friday::{Friday, KEY as FRIDAY, TAKEN_KEY};
+
+    use crate::remind::due_in;
+    let Some(home) = home_ts() else {
+        eprintln!("skipped: needs Node 24+ and BRAHMA_SERVER_TS");
+        return;
+    };
+    let server = start(&home);
+    let (mut d, mut acc) = three(&server);
+    let settle = |d: &mut [Device; 3], acc: &mut Vec<Account<MemorySecretStore>>| {
+        for _ in 0..2 {
+            for i in 0..3 {
+                let c = sync(&mut acc[i], &mut d[i], true);
+                assert!(c.synced, "{c:?}");
+            }
+        }
+    };
+    settle(&mut d, &mut acc);
+    for x in &d {
+        assert_eq!(device_names(&x.sync).unwrap().len(), 3, "each knows all three names");
+    }
+
+    // A clinic list made on A, a slot and two waiting references.
+    let list = WaitList::new("Clinic A");
+    let (slot, e1, e2) = {
+        let mut s = d[0].store.borrow_mut();
+        s.save_waitlist(&list, now()).unwrap();
+        let target = "2026-12-10".parse().unwrap();
+        let e1 = s.save_clinic_entry(Entry::new(list.id.clone(), "REF-A17".into(), target, now()), now()).unwrap();
+        let e2 = s.save_clinic_entry(Entry::new(list.id.clone(), "REF-B18".into(), target, now()), now()).unwrap();
+        let slot = s
+            .save_clinic_slot(Slot::new(list.id.clone(), now() + SignedDuration::from_hours(2), now()), now())
+            .unwrap();
+        (slot, e1, e2)
+    };
+    settle(&mut d, &mut acc);
+
+    // A and B book the slot while offline, each with a different reference.
+    d[0].store.borrow_mut().close_clinic_slot(&slot.id, slot.revision, Some(&e1.id), now(), &UTC).unwrap();
+    std::thread::sleep(Duration::from_millis(5));
+    d[1].store.borrow_mut().close_clinic_slot(&slot.id, slot.revision, Some(&e2.id), now(), &UTC).unwrap();
+    settle(&mut d, &mut acc);
+    let ids: Vec<Vec<String>> =
+        d.iter().map(|x| x.store.borrow().clinic_clashes().unwrap().iter().map(|c| c.id.clone()).collect()).collect();
+    assert_eq!(ids[0].len(), 1, "{ids:?}");
+    assert!(ids.iter().all(|x| *x == ids[0]), "the same card on all three: {ids:?}");
+
+    // Settled on C: gone everywhere, and C can undo it.
+    {
+        let mut s = d[2].store.borrow_mut();
+        let clash = s.clinic_clashes().unwrap().remove(0);
+        let keep = clash.keep.iter().find(|p| p.entry_id == e1.id).unwrap();
+        s.resolve_clinic_clash(&clash.id, Some(keep), now()).unwrap();
+    }
+    d[2].bridge.review(&mut d[2].store.borrow_mut(), &d[2].sync).unwrap();
+    settle(&mut d, &mut acc);
+    for x in &d {
+        assert!(x.store.borrow().clinic_clashes().unwrap().is_empty());
+        let entries = x.store.borrow().clinic_entries().unwrap();
+        assert_eq!(entries.iter().find(|e| e.id == e2.id).unwrap().state, EntryState::Waiting);
+    }
+    assert_eq!(d[0].records(), d[2].records());
+    assert_eq!(d[2].store.borrow_mut().undo().unwrap().unwrap().label, "settle booking clash");
+    settle(&mut d, &mut acc);
+    let back: Vec<usize> = d.iter().map(|x| x.store.borrow().clinic_clashes().unwrap().len()).collect();
+    assert_eq!(back, [1, 1, 1], "undo on C brings the card back everywhere");
+    assert_eq!(d[0].records(), d[1].records());
+    assert_eq!(d[1].records(), d[2].records());
+
+    // A reminder dismissed on B is skipped on A and C.
+    let at = |s: &str| s.parse::<Timestamp>().unwrap();
+    let mut t = Task::new("Send clinic letters", at("2026-11-29T09:00:00Z"));
+    t.due = Some(at("2026-11-30T15:00:00Z"));
+    d[0].store.borrow_mut().save(&t, at("2026-11-29T09:00:00Z")).unwrap();
+    settle(&mut d, &mut acc);
+    let due =
+        |x: &Device| due_in(&x.store.borrow(), at("2026-11-30T14:50:00Z"), at("2026-11-30T15:05:00Z"), &UTC).unwrap();
+    assert!(d.iter().all(|x| !due(x).is_empty()));
+    let moment = at("2026-11-30T15:00:00Z");
+    d[1].store.borrow().ack_reminder(&Ack::new(&t.id, moment, AckAction::Dismissed, None, moment)).unwrap();
+    settle(&mut d, &mut acc);
+    assert!(d.iter().all(|x| due(x).is_empty()), "skipped on all three");
+
+    // The Friday prompt taken on A stops on B and C.
+    let on = Friday { on: true, ..Friday::default() };
+    d[0].store.borrow().set(FRIDAY, &on).unwrap();
+    let prompt = at("2026-12-04T16:00:00Z");
+    let opened = on.opens_log(prompt + SignedDuration::from_mins(5), None, &UTC).unwrap();
+    d[0].store.borrow().set(TAKEN_KEY, &opened).unwrap();
+    settle(&mut d, &mut acc);
+    let (from, to) = (prompt - SignedDuration::from_hours(1), prompt + SignedDuration::from_mins(30));
+    for x in &d[1..] {
+        let got: Friday = x.store.borrow().get(FRIDAY).unwrap().unwrap();
+        let taken: Option<Timestamp> = x.store.borrow().get(TAKEN_KEY).unwrap();
+        assert!(taken.is_some());
+        assert!(got.due(from, to, taken, &UTC).is_empty());
+    }
+}
+
+/// What reaches the server: identifiers caught by the checker never go
+/// out in the shared work-log row, Sachiva's own rows are sealed (the
+/// server's files never hold their text), and device-only settings never
+/// leave the device.
+#[test]
+#[ignore = "needs a local Brahma server and loopback allowed; run with --ignored"]
+fn the_server_never_sees_record_text_and_the_checker_still_guards_the_work_log_row() {
+    use sachiva_core::worklog::share::ROW_ID;
+
+    use crate::sync::TABLE;
+    const MARKER: &str = "ZEBRA-MARKER-7Q4";
+    let Some(home) = home_ts() else {
+        eprintln!("skipped: needs Node 24+ and BRAHMA_SERVER_TS");
+        return;
+    };
+    let server = start(&home);
+    let mut a = Device::new();
+    let mut acc = Account::new(MemorySecretStore::default(), APP, "linux");
+    acc.sign_up(&server.url, EMAIL, PASSWORD, &server.setup, a.sync.device_id()).unwrap();
+    sync(&mut acc, &mut a, true);
+    // A synthetic NHS number with a valid check digit, and a drama-range
+    // phone number, in a work-log entry and a job.
+    let planted = format!("{MARKER} rang 07700 900123 about 943 476 5919");
+    {
+        let mut s = a.store.borrow_mut();
+        let mut t = Task::new(format!("{MARKER} job"), now());
+        t.notes = planted.clone();
+        s.save(&t, now()).unwrap();
+        // Text that slipped past the checker in the window.
+        s.log_done(&planted, &UTC, now()).unwrap();
+        s.set("theme", &"dark").unwrap();
+        s.set(sachiva_core::reminders::DEVICE_KEY, &sachiva_core::reminders::OnDevice::Never).unwrap();
+        s.set("ai_help", &true).unwrap();
+    }
+    // The work-log message masks what it finds: the shared row holds
+    // neither number.
+    sync(&mut acc, &mut a, false);
+    let row = a.sync.get(TABLE, ROW_ID).unwrap().expect("the masked row is written");
+    let log = row.text("log");
+    assert!(log.contains("[phone]") && log.contains("[health number]"), "{log}");
+    for needle in ["07700", "9434765919", "943 476 5919"] {
+        assert!(!log.contains(needle), "{needle} in the shared row");
+    }
+    // Text that slipped past masking (an older build, say): the checker
+    // stops the whole row; the last good one stays.
+    let mut msg = a.store.borrow().work_log_message(&UTC, now()).unwrap();
+    msg.entries[0].text = planted.clone();
+    let c = push(&mut acc, &a.store, &a.bridge, &mut a.sync, &msg, now(), true).unwrap();
+    assert!(matches!(c.pushed, Pushed::Held(n) if n > 0), "{c:?}");
+    assert_eq!(a.sync.get(TABLE, ROW_ID).unwrap().unwrap().text("log"), log);
+
+    // Sachiva's rows went out: the job and the entry are in sync.db.
+    let mut tables = Vec::new();
+    {
+        let conn = Device::sync_db(&a.dir);
+        let mut st = conn.prepare("SELECT tbl, row_json FROM brahma_rows").unwrap();
+        let rows: Vec<(String, String)> =
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<Result<_, _>>().unwrap();
+        for (tbl, json) in &rows {
+            tables.push(tbl.clone());
+            for key in ["\\\"theme\\\"", "ai_help", "reminders.device", "device.name"] {
+                assert!(!(tbl == "sachiva_setting" && json.contains(key)), "{tbl}: {json}");
+            }
+        }
+        assert!(rows.iter().any(|(t, j)| t == "sachiva_task" && j.contains(MARKER)));
+        assert!(rows.iter().any(|(t, j)| t == "sachiva_work_log" && j.contains(MARKER)));
+    }
+    tables.sort();
+    tables.dedup();
+    eprintln!("sent tables: {tables:?}");
+    assert_eq!(a.sync.pending().unwrap(), 0);
+
+    // The server's own files never hold the marker, the numbers or the title.
+    let mut files = 0;
+    let mut stack = vec![server._dir.path().to_path_buf()];
+    while let Some(p) = stack.pop() {
+        for e in std::fs::read_dir(&p).unwrap().flatten() {
+            let path = e.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            files += 1;
+            let bytes = std::fs::read(&path).unwrap();
+            for needle in [MARKER, "07700", "9434765919", "943 476 5919"] {
+                assert!(!bytes.windows(needle.len()).any(|w| w == needle.as_bytes()), "{needle} in {}", path.display());
+            }
+        }
+    }
+    assert!(files > 0);
+}
