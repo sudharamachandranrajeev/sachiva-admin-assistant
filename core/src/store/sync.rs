@@ -51,6 +51,11 @@ pub const ENTITIES: &[(&str, &str, &str)] = &[
 /// another device.
 pub const UNDO_BLOCKED: &str = "Undo isn't available: this was changed on another device";
 
+/// What an edit here says when a newer Sachiva changed the record on another
+/// device (the row is held, see [`Store::set_held`]). Migration 13's
+/// triggers raise exactly this text.
+pub const HELD_EDIT: &str = "This item was changed by a newer Sachiva. Update this device to edit it.";
+
 /// The `history.entity` of a step whose rows were changed on another device.
 pub(super) const REPLACED: &str = "replaced";
 
@@ -483,6 +488,19 @@ impl Store {
         Ok(true)
     }
 
+    /// The rows held back from another device, as (entity, id): edits here
+    /// to any of them are refused with [`HELD_EDIT`] until this device
+    /// updates and applies them. Replaces the whole list.
+    pub fn set_held(&mut self, held: &[(String, String)]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM sync_held", [])?;
+        for (entity, id) in held {
+            tx.execute("INSERT OR IGNORE INTO sync_held (entity, id) VALUES (?, ?)", params![entity, id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// This device's id, which focus sessions carry.
     pub fn device_id(&self) -> Result<String> {
         Ok(self.conn.query_row("SELECT device FROM sync_state", [], |r| r.get(0))?)
@@ -909,6 +927,41 @@ mod tests {
     }
 
     #[test]
+    fn rows_held_from_a_newer_sachiva_cannot_be_edited_here() {
+        let mut s = synced();
+        let mut t = Task::new("Order gloves", now());
+        s.save(&t, now()).unwrap();
+        let other = Task::new("Scan letters", now());
+        s.save(&other, now()).unwrap();
+        s.set("reminders.settings", &crate::reminders::Settings::default()).unwrap();
+        take(&mut s);
+        s.set_held(&[("task".into(), t.id.clone()), ("setting".into(), "reminders.settings".into())]).unwrap();
+        t.title = "Order gloves, size M".into();
+        let held = |r: Result<()>| matches!(r, Err(Error::Invalid(m)) if m == HELD_EDIT);
+        assert!(held(s.save(&t, now())));
+        assert!(held(s.delete(&t.id, now())));
+        assert!(held(
+            s.set("reminders.settings", &crate::reminders::Settings { weekends: true, ..Default::default() })
+        ));
+        assert!(held(s.restore_replaced("task", &t.id, None, now())));
+        assert_eq!(s.task(&t.id).unwrap().title, "Order gloves");
+        assert_eq!(s.queued().unwrap(), 0, "nothing goes out");
+        // Other rows are untouched; a held job in the trash is not purged.
+        s.save(&Task { title: "Scan and file letters".into(), ..other.clone() }, now()).unwrap();
+        s.set_held(&[]).unwrap();
+        s.delete(&t.id, now()).unwrap();
+        s.set_held(&[("task".into(), t.id.clone())]).unwrap();
+        assert_eq!(s.purge(now() + SignedDuration::from_hours(24 * 31), 30).unwrap(), 0);
+        // Once this device reads it, the newer version applies and edits work.
+        let newer = Task { title: "From a newer Sachiva".into(), ..t.clone() };
+        let row = RowData { json: serde_json::to_string(&newer).unwrap(), updated: now().as_second(), trashed: None };
+        s.apply_remote("task", &t.id, Some(&row)).unwrap();
+        s.set_held(&[]).unwrap();
+        s.save(&Task { title: "Edited here".into(), ..newer }, now()).unwrap();
+        assert_eq!(s.task(&t.id).unwrap().title, "Edited here");
+    }
+
+    #[test]
     fn focus_runs_on_each_device_without_clashing() {
         let (mut a, mut b) = (synced(), synced());
         assert_ne!(a.device_id().unwrap(), b.device_id().unwrap());
@@ -1018,6 +1071,7 @@ mod tests {
         s.set_sync_enabled(true).unwrap();
         s.save(&Task::new("Confirm clinic list", now()), now()).unwrap();
         assert_eq!(s.queued().unwrap(), 1);
+        s.set_held(&[("task".into(), "t-held".into())]).unwrap();
         let backup = s.daily_backup(&dir.path().join("b"), &key, now(), 3).unwrap().unwrap();
         assert_eq!(s.queued().unwrap(), 1, "the live queue is untouched");
         let dest = dir.path().join("restored.db");
@@ -1026,6 +1080,8 @@ mod tests {
         assert_eq!(r.tasks().unwrap().len(), 1);
         assert!(!r.sync_enabled().unwrap());
         assert_eq!(r.queued().unwrap(), 0);
+        let held: i64 = r.conn.query_row("SELECT count(*) FROM sync_held", [], |x| x.get(0)).unwrap();
+        assert_eq!(held, 0, "held rows belong to this device's sync data");
         assert_eq!(r.device_id().unwrap(), s.device_id().unwrap(), "same device until the bridge says otherwise");
         r.save(&Task::new("After restore", now()), now()).unwrap();
         assert_eq!(r.queued().unwrap(), 0);

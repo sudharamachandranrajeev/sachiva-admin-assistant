@@ -33,7 +33,7 @@ mod worklog;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("database: {0}")]
-    Db(#[from] rusqlite::Error),
+    Db(#[source] rusqlite::Error),
     #[error("data: {0}")]
     Json(#[from] serde_json::Error),
     #[error("file: {0}")]
@@ -47,6 +47,16 @@ pub enum Error {
     /// A change the rules do not allow; the text is for the user.
     #[error("{0}")]
     Invalid(String),
+}
+
+impl From<rusqlite::Error> for Error {
+    /// A change the held-row triggers refused is said in plain words.
+    fn from(e: rusqlite::Error) -> Error {
+        match &e {
+            rusqlite::Error::SqliteFailure(_, Some(m)) if m == sync::HELD_EDIT => Error::Invalid(m.clone()),
+            _ => Error::Db(e),
+        }
+    }
 }
 
 /// What locks a database: the device key (raw, no key derivation), or a
@@ -107,6 +117,27 @@ macro_rules! queue_triggers {
             " WHEN (SELECT enabled = 1 AND applying = 0 FROM sync_state) BEGIN
                 INSERT INTO sync_queue (entity, id) VALUES ('", $entity, "', old.", $id, ")
                 ON CONFLICT DO UPDATE SET n = n + 1;
+            END;
+            "
+        ),*)
+    };
+}
+
+/// Triggers that refuse a change here to a row held back from another device
+/// (made by a newer Sachiva): saving it would overwrite the newer version in
+/// the account. Changes from other devices (`applying`) still go through.
+macro_rules! held_triggers {
+    ($($table:literal => $entity:literal, $id:literal;)*) => {
+        concat!($(
+            "CREATE TRIGGER held_", $table, "_update BEFORE UPDATE ON ", $table,
+            " WHEN (SELECT applying = 0 FROM sync_state)
+                AND EXISTS (SELECT 1 FROM sync_held WHERE entity = '", $entity, "' AND id = old.", $id, ") BEGIN
+                SELECT RAISE(ABORT, 'This item was changed by a newer Sachiva. Update this device to edit it.');
+            END;
+            CREATE TRIGGER held_", $table, "_delete BEFORE DELETE ON ", $table,
+            " WHEN (SELECT applying = 0 FROM sync_state)
+                AND EXISTS (SELECT 1 FROM sync_held WHERE entity = '", $entity, "' AND id = old.", $id, ") BEGIN
+                SELECT RAISE(ABORT, 'This item was changed by a newer Sachiva. Update this device to edit it.');
             END;
             "
         ),*)
@@ -256,6 +287,36 @@ const MIGRATIONS: &[&str] = &[
             "work_log_milestones" => "work_log_milestone", "id";
             "work_log_snoozed" => "work_log_snoozed", "id";
             "work_log_stories" => "work_log_story", "id";
+        )
+    ),
+    // 13: rows held back from another device (made by a newer Sachiva), as
+    // the sync bridge lists them, and triggers that keep edits here off them.
+    concat!(
+        "CREATE TABLE sync_held (
+             entity TEXT NOT NULL,
+             id TEXT NOT NULL,
+             PRIMARY KEY (entity, id)
+         ) WITHOUT ROWID;
+        ",
+        held_triggers!(
+            "tasks" => "task", "id";
+            "waitlists" => "waitlist", "id";
+            "counts" => "count", "uid";
+            "figures" => "figures", "uid";
+            "task_templates" => "template", "id";
+            "clinic_entries" => "clinic_entry", "id";
+            "clinic_slots" => "clinic_slot", "id";
+            "focus_sessions" => "focus", "id";
+            "priority_feedback" => "priority_feedback", "id";
+            "priority_config" => "priority_config", "id";
+            "calendar_imports" => "calendar_import", "id";
+            "work_log" => "work_log", "id";
+            "work_log_learning" => "work_log_learning", "id";
+            "work_log_dismissed" => "work_log_dismissed", "id";
+            "work_log_milestones" => "work_log_milestone", "id";
+            "work_log_snoozed" => "work_log_snoozed", "id";
+            "work_log_stories" => "work_log_story", "id";
+            "kv" => "setting", "key";
         )
     ),
 ];
@@ -460,19 +521,20 @@ impl Store {
     pub fn purge(&mut self, now: Timestamp, keep_days: i64) -> Result<usize> {
         let cut = (now - SignedDuration::from_hours(24 * keep_days)).as_second();
         let tx = self.conn.transaction()?;
+        // A job held back from a newer Sachiva stays until this device updates.
         // Counts go with their task once it leaves the trash for good.
         tx.execute(
-            "DELETE FROM counts WHERE task_id IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?)",
+            "DELETE FROM counts WHERE task_id IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?1 AND id NOT IN (SELECT id FROM sync_held WHERE entity = 'task'))",
             [cut],
         )?;
         // Focus records retain the task title, so purge them and their undo rows with the task.
-        tx.execute("DELETE FROM history WHERE entity = 'focus' AND task_id IN (SELECT id FROM focus_sessions WHERE json_extract(json, '$.taskId') IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?))", [cut])?;
-        tx.execute("DELETE FROM focus_sessions WHERE json_extract(json, '$.taskId') IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?)", [cut])?;
-        tx.execute("DELETE FROM history WHERE entity = 'priority_feedback' AND task_id IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?)", [cut])?;
-        tx.execute("DELETE FROM priority_feedback WHERE id IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?)", [cut])?;
-        tx.execute("DELETE FROM history WHERE entity = 'calendar_import' AND task_id IN (SELECT id FROM calendar_imports WHERE json_extract(json, '$.taskId') IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?))", [cut])?;
-        tx.execute("DELETE FROM calendar_imports WHERE json_extract(json, '$.taskId') IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?)", [cut])?;
-        let n = tx.execute("DELETE FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?", [cut])?;
+        tx.execute("DELETE FROM history WHERE entity = 'focus' AND task_id IN (SELECT id FROM focus_sessions WHERE json_extract(json, '$.taskId') IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?1 AND id NOT IN (SELECT id FROM sync_held WHERE entity = 'task')))", [cut])?;
+        tx.execute("DELETE FROM focus_sessions WHERE json_extract(json, '$.taskId') IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?1 AND id NOT IN (SELECT id FROM sync_held WHERE entity = 'task'))", [cut])?;
+        tx.execute("DELETE FROM history WHERE entity = 'priority_feedback' AND task_id IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?1 AND id NOT IN (SELECT id FROM sync_held WHERE entity = 'task'))", [cut])?;
+        tx.execute("DELETE FROM priority_feedback WHERE id IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?1 AND id NOT IN (SELECT id FROM sync_held WHERE entity = 'task'))", [cut])?;
+        tx.execute("DELETE FROM history WHERE entity = 'calendar_import' AND task_id IN (SELECT id FROM calendar_imports WHERE json_extract(json, '$.taskId') IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?1 AND id NOT IN (SELECT id FROM sync_held WHERE entity = 'task')))", [cut])?;
+        tx.execute("DELETE FROM calendar_imports WHERE json_extract(json, '$.taskId') IN (SELECT id FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?1 AND id NOT IN (SELECT id FROM sync_held WHERE entity = 'task'))", [cut])?;
+        let n = tx.execute("DELETE FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?1 AND id NOT IN (SELECT id FROM sync_held WHERE entity = 'task')", [cut])?;
         tx.execute("DELETE FROM history WHERE at < ?", [cut])?;
         tx.commit()?;
         Ok(n)
@@ -773,7 +835,12 @@ fn export_conn(conn: &Connection, path: &Path, secret: Secret) -> Result<()> {
             // A copy never carries this device's place in sync: restored, it
             // starts with sync off and nothing queued, and the sync bridge
             // reconciles it with the account as a device that already has data.
-            if version >= 12 {
+            if version >= 13 {
+                conn.execute_batch(
+                    "DELETE FROM backup.sync_queue; DELETE FROM backup.sync_held;
+                     UPDATE backup.sync_state SET enabled = 0, applying = 0;",
+                )
+            } else if version >= 12 {
                 conn.execute_batch(
                     "DELETE FROM backup.sync_queue; UPDATE backup.sync_state SET enabled = 0, applying = 0;",
                 )
