@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use brahma_sync::{Account, MemorySecretStore};
 use sachiva_core::model::{Kind, Task};
 
-use crate::sync::testkit::{Device, UTC, now};
 use crate::sync::bridge::{device_names, put_device};
+use crate::sync::testkit::{Device, UTC, now};
 use crate::sync::{APP, Pushed, push, server_devices};
 
 const EMAIL: &str = "sync-test@example.com";
