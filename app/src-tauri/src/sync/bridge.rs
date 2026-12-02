@@ -351,4 +351,6 @@ fn write(store: &mut Store, entity: &str, id: &str, row: Option<&RowData>) -> Re
 }
 
 #[cfg(test)]
+mod live;
+#[cfg(test)]
 mod tests;
