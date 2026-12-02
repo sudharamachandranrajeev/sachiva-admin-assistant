@@ -320,6 +320,10 @@ async fn blocking<T: Send + 'static>(
 /// Whether a Brahma account is signed in on this device. False while
 /// Sachiva is locked.
 pub fn signed_in(app: &AppHandle) -> bool {
+    // No sync.db yet: the user never opened Sync, so do not make one.
+    if !app.state::<App>().dir.join(SYNC_FILE).exists() {
+        return false;
+    }
     (|| -> CommandResult<bool> { sync_state(app)?.account(app)?.signed_in().map_err(err) })().unwrap_or(false)
 }
 
