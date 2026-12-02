@@ -407,6 +407,7 @@ fn changed(app: &AppHandle) {
 }
 
 /// Reminders due in `(from, to]`, at most one per task (the latest).
+#[cfg(desktop)]
 fn due_reminders(state: &App, from: Timestamp, to: Timestamp) -> Vec<Reminder> {
     let settings = state.settings();
     let Ok((tasks, levels)) = state.with(|s| Ok((s.tasks()?, s.priority_levels()?))) else { return Vec::new() };
@@ -597,17 +598,15 @@ pub fn run() {
         println!("Sachiva {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    let mut builder = tauri::Builder::default();
+    let builder = tauri::Builder::default();
     #[cfg(desktop)]
-    {
-        builder = builder
-            .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show(app)))
-            .plugin(tauri_plugin_autostart::init(
-                tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-                Some(vec!["--hidden"]),
-            ))
-            .plugin(tauri_plugin_updater::Builder::new().build());
-    }
+    let builder = builder
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show(app)))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--hidden"]),
+        ))
+        .plugin(tauri_plugin_updater::Builder::new().build());
     builder
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())

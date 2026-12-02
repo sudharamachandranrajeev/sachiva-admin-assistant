@@ -18,6 +18,8 @@ const REPO: &str = "https://github.com/sudharamachandranrajeev/sachiva";
 /// How this copy of Sachiva was installed, which decides how it updates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+// Android builds construct only `Android`.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub enum InstallKind {
     /// Windows installer (NSIS).
     Installer,
