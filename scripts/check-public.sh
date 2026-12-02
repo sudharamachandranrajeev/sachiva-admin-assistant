@@ -48,7 +48,7 @@ nets="$(printf '%s\n' "$text" | grep -aoiE '[a-z0-9-]+\.[a-z0-9-]+\.ts\.net' | g
 [[ -z $nets ]] || flag "tailnet names: $(tr '\n' ' ' <<<"$nets")"
 
 mails="$(printf '%s\n' "$text" | grep -aoiE '[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}' |
-  grep -viE '@(users\.noreply\.github\.com|example\.(com|org|net))$|^noreply@anthropic\.com$' |
+  grep -viE '@(users\.noreply\.github\.com|example\.(com|org|net))$|^noreply@(anthropic|github)\.com$' |
   grep -viE '@[0-9]x\.(png|jpe?g|webp)$' | sort -u || true)"
 [[ -z $mails ]] || flag "e-mail addresses: $(tr '\n' ' ' <<<"$mails")"
 
