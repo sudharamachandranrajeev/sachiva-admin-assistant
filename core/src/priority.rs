@@ -45,7 +45,23 @@ impl Default for PriorityConfig {
 }
 impl PriorityConfig {
     pub fn rank(&self, task: &Task) -> usize {
-        self.levels.iter().position(|p| p.id == task.priority_id()).unwrap_or(0)
+        let at = |id: &str| self.levels.iter().position(|p| p.id == id);
+        at(task.priority_id()).or_else(|| self.fallback(task)).unwrap_or(0)
+    }
+
+    /// The level a task shows and is scored at: its own, or when that level
+    /// no longer exists (removed on another device) the default one, from
+    /// its importance. Nothing is written until the user changes it.
+    pub fn shown_id<'a>(&'a self, task: &'a Task) -> &'a str {
+        match self.levels.iter().find(|p| p.id == task.priority_id()) {
+            Some(p) => &p.id,
+            None => self.fallback(task).map_or(task.importance.id(), |i| self.levels[i].id.as_str()),
+        }
+    }
+
+    fn fallback(&self, task: &Task) -> Option<usize> {
+        let at = |id: &str| self.levels.iter().position(|p| p.id == id);
+        at(task.importance.id()).or_else(|| at(crate::model::Importance::Normal.id()))
     }
 }
 
@@ -220,6 +236,32 @@ pub fn span(secs: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_level_falls_back_to_the_default() {
+        let now = at("2026-11-04T09:00:00Z");
+        let mut config = PriorityConfig::default();
+        config.levels.insert(4, PriorityLevel { id: "custom-1".into(), label: "Urgent today".into() });
+        let mut t = task(None);
+        t.importance = Importance::High;
+        t.priority_level = Some("custom-1".into());
+        assert_eq!(config.rank(&t), 4);
+        assert_eq!(config.shown_id(&t), "custom-1");
+        // Another device removed the level.
+        config.levels.remove(4);
+        assert_eq!(config.shown_id(&t), "high");
+        assert_eq!(config.rank(&t), 2);
+        let p = score_with_levels(&t, now, &config).unwrap();
+        assert_eq!(p.level_rank, 2);
+        assert!(!p.reasons.iter().any(|r| r.contains("Urgent")));
+        // Nothing to fall back on: normal, never a crash.
+        config.levels.retain(|p| p.id == "normal" || p.id == "low");
+        assert_eq!(config.shown_id(&t), "normal");
+        assert_eq!(config.rank(&t), 1);
+        config.levels.clear();
+        assert_eq!(config.rank(&t), 0);
+        assert_eq!(config.shown_id(&t), "high");
+    }
 
     fn at(s: &str) -> Timestamp {
         s.parse().unwrap()

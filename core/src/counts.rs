@@ -90,7 +90,8 @@ pub fn total(counts: &[Count], from: Timestamp, to: Timestamp) -> i64 {
 
 /// Totals for each period start, in order.
 pub fn per_period(counts: &[Count], span: Span, starts: &[Date], tz: &TimeZone) -> Vec<i64> {
-    starts.iter().map(|&s| total(counts, instant(s, tz), instant(next_start(span, s), tz))).collect()
+    // Never below zero, even when corrections from two devices overlap.
+    starts.iter().map(|&s| total(counts, instant(s, tz), instant(next_start(span, s), tz)).max(0)).collect()
 }
 
 /// Where a counter or target stands now, for its dashboard card.
@@ -114,6 +115,20 @@ pub struct Progress {
     pub met: Option<(usize, usize)>,
     /// One line in plain words: "12 of 30 this week, 3 days left".
     pub line: String,
+    /// A total came out below zero (two devices took away at once): it is
+    /// shown as 0 and the card says to check the corrections.
+    pub disagree: bool,
+}
+
+/// Said on a card whose totals came out below zero.
+pub const DISAGREE: &str = "Totals from two devices disagree — check the corrections";
+
+/// A shown total never goes below zero; `flag` notes when one would have.
+fn shown(total: i64, flag: &mut bool) -> i64 {
+    if total < 0 {
+        *flag = true;
+    }
+    total.max(0)
 }
 
 /// How many past periods "met in N of the last M" looks at.
@@ -131,7 +146,12 @@ pub fn progress(task: &Task, counts: &[Count], now: Timestamp, tz: &TimeZone) ->
         let st = period_start(s, today_d);
         total(counts, instant(st, tz), instant(next_start(s, st), tz))
     };
-    let (today, week, month) = (sum_span(Span::Day), sum_span(Span::Week), sum_span(Span::Month));
+    let mut disagree = false;
+    let (today, week, month) = (
+        shown(sum_span(Span::Day), &mut disagree),
+        shown(sum_span(Span::Week), &mut disagree),
+        shown(sum_span(Span::Month), &mut disagree),
+    );
     let unit_word = if unit.trim().is_empty() { "done".to_string() } else { unit.trim().to_string() };
 
     let (done, from, to) = match (span, &task.kind) {
@@ -146,6 +166,7 @@ pub fn progress(task: &Task, counts: &[Count], now: Timestamp, tz: &TimeZone) ->
         }
         _ => (counts.iter().map(|c| c.delta).sum(), None, None),
     };
+    let done = shown(done, &mut disagree);
 
     let mut expected = None;
     let mut behind = false;
@@ -204,6 +225,7 @@ pub fn progress(task: &Task, counts: &[Count], now: Timestamp, tz: &TimeZone) ->
         behind,
         met,
         line,
+        disagree,
     })
 }
 
@@ -242,7 +264,9 @@ pub fn check_entry(delta: i64, note: &str, total: i64) -> Result<(), String> {
     if delta == 0 || delta.abs() > MAX_DELTA {
         return Err(format!("Add or take away between 1 and {MAX_DELTA} at a time."));
     }
-    if total + delta < 0 {
+    // Adding is always allowed, even to a total that two devices' corrections
+    // took below zero; only taking away is checked.
+    if delta < 0 && total + delta < 0 {
         return Err("That would take the count below zero.".into());
     }
     if note.chars().count() > MAX_NOTE {
@@ -284,6 +308,24 @@ mod tests {
         let s = starts(Span::Month, date(2026, 1, 15), date(2026, 4, 2), 100);
         assert_eq!(s, vec![date(2026, 1, 1), date(2026, 2, 1), date(2026, 3, 1), date(2026, 4, 1)]);
         assert_eq!(starts(Span::Day, date(2026, 1, 1), date(2026, 1, 10), 3).len(), 3);
+    }
+
+    #[test]
+    fn totals_below_zero_show_as_zero_and_are_flagged() {
+        // Two devices each took 3 away from a total of 4, at once.
+        let now: Timestamp = "2026-11-06T15:00:00Z".parse().unwrap();
+        let mut t = Task::new("Calls", "2026-10-01T09:00:00Z".parse().unwrap());
+        t.kind = Kind::Tally { unit: "calls".into() };
+        let counts = [c("2026-11-06T09:00:00Z", 4), c("2026-11-06T10:00:00Z", -3), c("2026-11-06T10:00:00Z", -3)];
+        let p = progress(&t, &counts, now, &tz()).unwrap();
+        assert_eq!((p.done, p.today, p.week, p.month), (0, 0, 0, 0));
+        assert!(p.disagree);
+        assert_eq!(per_period(&counts, Span::Day, &[date(2026, 11, 6)], &tz()), vec![0]);
+        // Adding still works from below zero; taking away does not.
+        assert!(check_entry(1, "", -2).is_ok());
+        assert!(check_entry(-1, "", -2).is_err());
+        let fine = [c("2026-11-06T09:00:00Z", 4), c("2026-11-06T10:00:00Z", -3)];
+        assert!(!progress(&t, &fine, now, &tz()).unwrap().disagree);
     }
 
     #[test]

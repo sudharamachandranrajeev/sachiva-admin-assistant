@@ -239,6 +239,14 @@ fn write(tx: &rusqlite::Transaction, entity: &str, id: &str, row: Option<&RowDat
     Ok(())
 }
 
+/// Whether milestone `a` was reached before milestone `b`.
+fn unlocked_first(a: &str, b: &str) -> Result<bool> {
+    let at = |j: &str| -> Result<Timestamp> {
+        Ok(serde_json::from_str::<crate::worklog::achievements::Milestone>(j)?.unlocked_at)
+    };
+    Ok(at(a)? < at(b)?)
+}
+
 /// Drop every local undo step that touched this row, whole steps only, so
 /// undo can never put back a version another device has since replaced. Each
 /// dropped step leaves a marker, so undo says why instead of silently taking
@@ -385,12 +393,94 @@ impl Store {
             check(entity, id, &row.json)?;
         }
         let tx = self.conn.transaction()?;
+        forget_undo(&tx, entity, id)?;
+        // A milestone keeps the day it was first reached on any device: when
+        // this device reached it earlier, its own copy stays and goes out
+        // again, so every device ends with the earliest.
+        if entity == "work_log_milestone"
+            && let Some(row) = row
+            && let Some(here) = read(&tx, entity, id)?
+            && unlocked_first(&here.json, &row.json)?
+        {
+            tx.execute("UPDATE work_log_milestones SET json = json WHERE id = ?", [id])?;
+            tx.commit()?;
+            return Ok(());
+        }
         tx.execute("UPDATE sync_state SET applying = 1", [])?;
         write(&tx, entity, id, row)?;
-        forget_undo(&tx, entity, id)?;
         tx.execute("UPDATE sync_state SET applying = 0", [])?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// The row as it is here now (see [`RowData`]), or `None` if it is gone.
+    pub fn synced_row(&self, entity: &str, id: &str) -> Result<Option<RowData>> {
+        read(&self.conn, entity, id)
+    }
+
+    /// A version of a row that another device's newer change replaced
+    /// ("Changes replaced on another device"), put back as the current
+    /// version: written here and queued, so it wins on every device. `None`
+    /// puts back a deletion. One undo step where undo knows the record
+    /// (not for counts, figures and settings).
+    pub fn restore_replaced(&mut self, entity: &str, id: &str, row: Option<&RowData>, now: Timestamp) -> Result<()> {
+        if let Some(row) = row {
+            check(entity, id, &row.json)?;
+        }
+        let tx = self.conn.transaction()?;
+        let undoable = entity == "task" || records::table(entity).is_ok();
+        if undoable {
+            let group: i64 = tx.query_row("SELECT coalesce(max(group_id), 0) + 1 FROM history", [], |r| r.get(0))?;
+            let before = read(&tx, entity, id)?;
+            tx.execute(
+                "INSERT INTO history (group_id, task_id, before_json, before_deleted_at, label, at, entity, before_updated_at)
+                 VALUES (?, ?, ?, ?, 'restore a replaced change', ?, ?, ?)",
+                params![
+                    group,
+                    id,
+                    before.as_ref().map(|b| &b.json),
+                    before.as_ref().and_then(|b| b.trashed),
+                    now.as_second(),
+                    entity,
+                    before.as_ref().map(|b| b.updated)
+                ],
+            )?;
+        }
+        write(&tx, entity, id, row)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// A milestone a tombstone from another device just removed, put back
+    /// (and sent again) when this device's work log still reaches it: a
+    /// milestone is never taken away while the log still earns it.
+    pub fn keep_reached_milestone(&mut self, gone: &RowData, now: Timestamp) -> Result<bool> {
+        let m: crate::worklog::achievements::Milestone = serde_json::from_str(&gone.json)?;
+        if read(&self.conn, "work_log_milestone", &m.id)?.is_some() {
+            return Ok(false);
+        }
+        let entries: Vec<crate::worklog::Entry> = records::all(&self.conn, "work_log")?;
+        if !crate::worklog::achievements::reached(&entries, now).iter().any(|r| r.id == m.id) {
+            return Ok(false);
+        }
+        let tx = self.conn.transaction()?;
+        write(&tx, "work_log_milestone", &m.id, Some(gone))?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// A milestone version kept aside by sync (this device's change lost to
+    /// a newer one): it wins when it was reached earlier, and goes out again.
+    pub fn keep_earliest_milestone(&mut self, kept: &RowData) -> Result<bool> {
+        let m: crate::worklog::achievements::Milestone = serde_json::from_str(&kept.json)?;
+        let Some(here) = read(&self.conn, "work_log_milestone", &m.id)? else { return Ok(false) };
+        if !unlocked_first(&kept.json, &here.json)? {
+            return Ok(false);
+        }
+        let tx = self.conn.transaction()?;
+        write(&tx, "work_log_milestone", &m.id, Some(kept))?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// This device's id, which focus sessions carry.
@@ -721,6 +811,101 @@ mod tests {
         s.save(&Task { title: "Back store check".into(), ..theirs.clone() }, now()).unwrap();
         s.undo().unwrap();
         assert_eq!(s.task(&next.id).unwrap().title, theirs.title);
+    }
+
+    #[test]
+    fn a_milestone_keeps_the_earliest_day_it_was_reached() {
+        let (mut a, mut b) = (synced(), synced());
+        a.log_done("Filled 14 of 16 ENT cancellation slots", &UTC, now()).unwrap();
+        let later = now() + SignedDuration::from_hours(48);
+        b.log_done("Filled 3 of 4 ENT cancellation slots", &UTC, later).unwrap();
+        let first = |s: &Store| -> Vec<(String, Timestamp)> {
+            s.work_log_achievements(&UTC, later).unwrap().unlocked.into_iter().map(|m| (m.id, m.unlocked_at)).collect()
+        };
+        let mine = first(&a);
+        assert!(!mine.is_empty());
+        assert!(first(&b).iter().all(|(_, at)| *at == later));
+        take(&mut a);
+        // b's later copy arrives at a: a keeps its own and sends it again.
+        let shared: Vec<String> =
+            first(&b).into_iter().map(|(id, _)| id).filter(|id| mine.iter().any(|(m, _)| m == id)).collect();
+        assert!(!shared.is_empty());
+        for id in &shared {
+            let row = b.synced_row("work_log_milestone", id).unwrap();
+            a.apply_remote("work_log_milestone", id, row.as_ref()).unwrap();
+        }
+        assert_eq!(first(&a).into_iter().filter(|(id, _)| shared.contains(id)).count(), shared.len());
+        assert!(first(&a).iter().all(|(_, at)| *at == now()), "never moved later");
+        let again = take(&mut a);
+        assert!(shared.iter().all(|id| again.contains(&("work_log_milestone".to_string(), id.clone()))));
+        // a's earlier copy reaches b: b takes it.
+        for id in &shared {
+            let row = a.synced_row("work_log_milestone", id).unwrap();
+            b.apply_remote("work_log_milestone", id, row.as_ref()).unwrap();
+            assert_eq!(b.synced_row("work_log_milestone", id).unwrap(), row);
+        }
+        // A kept-aside earlier copy wins too, never a later one.
+        let id = &shared[0];
+        let early = a.synced_row("work_log_milestone", id).unwrap().unwrap();
+        let mut c = synced();
+        c.log_done("Filled 2 of 2 ENT cancellation slots", &UTC, later).unwrap();
+        let late = c.synced_row("work_log_milestone", id).unwrap().unwrap();
+        assert!(!c.keep_earliest_milestone(&late).unwrap());
+        assert!(c.keep_earliest_milestone(&early).unwrap());
+        assert_eq!(c.synced_row("work_log_milestone", id).unwrap().unwrap(), early);
+        assert!(!c.keep_earliest_milestone(&late).unwrap());
+    }
+
+    #[test]
+    fn a_milestone_the_log_still_reaches_is_never_taken_away() {
+        let mut s = synced();
+        s.log_done("Filled 14 of 16 ENT cancellation slots", &UTC, now()).unwrap();
+        let ids = milestones(&s);
+        let id = ids.iter().next().unwrap().clone();
+        let row = s.synced_row("work_log_milestone", &id).unwrap().unwrap();
+        take(&mut s);
+        // Another device undid its own entry and sent the milestone's tombstone.
+        s.apply_remote("work_log_milestone", &id, None).unwrap();
+        assert!(!milestones(&s).contains(&id));
+        assert!(s.keep_reached_milestone(&row, now()).unwrap());
+        assert!(milestones(&s).contains(&id));
+        assert_eq!(take(&mut s), set(&[("work_log_milestone", &id)]), "sent again");
+        assert!(!s.keep_reached_milestone(&row, now()).unwrap(), "already here");
+        // Once the log no longer reaches it, the tombstone stands.
+        let entry = s.work_log().unwrap().remove(0);
+        s.apply_remote("work_log", &entry.id, None).unwrap();
+        s.apply_remote("work_log_milestone", &id, None).unwrap();
+        assert!(!s.keep_reached_milestone(&row, now()).unwrap());
+        assert!(!milestones(&s).contains(&id));
+    }
+
+    #[test]
+    fn a_replaced_change_comes_back_as_one_undo_step_and_queues() {
+        let mut s = synced();
+        let t = Task::new("Order gloves", now());
+        s.save(&t, now()).unwrap();
+        let mine = s.synced_row("task", &t.id).unwrap().unwrap();
+        // Another device's newer edit replaced it.
+        let theirs = Task { title: "Order gloves, size M".into(), ..t.clone() };
+        let row = RowData { json: serde_json::to_string(&theirs).unwrap(), updated: now().as_second(), trashed: None };
+        s.apply_remote("task", &t.id, Some(&row)).unwrap();
+        take(&mut s);
+        s.restore_replaced("task", &t.id, Some(&mine), now()).unwrap();
+        assert_eq!(s.task(&t.id).unwrap().title, "Order gloves");
+        assert_eq!(take(&mut s), set(&[("task", &t.id)]));
+        assert_eq!(s.undo().unwrap().unwrap().label, "restore a replaced change");
+        assert_eq!(s.task(&t.id).unwrap().title, theirs.title);
+        // A deletion comes back as one too; settings are not undoable but queue.
+        s.restore_replaced("task", &t.id, None, now()).unwrap();
+        assert!(s.task(&t.id).is_err());
+        s.undo().unwrap();
+        assert_eq!(s.task(&t.id).unwrap().title, theirs.title);
+        take(&mut s);
+        let settings = RowData { json: r#"{"weekends":true}"#.into(), updated: 0, trashed: None };
+        s.restore_replaced("setting", "reminders.settings", Some(&settings), now()).unwrap();
+        assert_eq!(take(&mut s), set(&[("setting", "reminders.settings")]));
+        let bad = RowData { json: r#"{"id":5}"#.into(), updated: 0, trashed: None };
+        assert!(s.restore_replaced("task", &t.id, Some(&bad), now()).is_err());
     }
 
     #[test]

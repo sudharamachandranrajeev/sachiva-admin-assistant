@@ -697,7 +697,10 @@ fn put(tx: &rusqlite::Transaction, group: i64, task: &Task, label: &str, now: Ti
     }
     if let Some(id) = &task.priority_level {
         let config = priority_levels::load_config(tx)?;
-        if !config.levels.iter().any(|p| &p.id == id) || crate::model::Importance::from_id(id).is_some() {
+        // A level removed on another device may stay on a job edited here
+        // (it shows as the default level) until the user picks another.
+        let kept = previous.as_ref().is_some_and(|p| p.priority_level.as_ref() == Some(id));
+        if (!kept && !config.levels.iter().any(|p| &p.id == id)) || crate::model::Importance::from_id(id).is_some() {
             return Err(Error::Invalid("Choose an existing custom priority level.".into()));
         }
     }
