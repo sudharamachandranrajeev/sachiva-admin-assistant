@@ -10,8 +10,12 @@ with XChaCha20-Poly1305. It keeps hybrid logical clocks, an outbox with
 numbered batches, a cursor per device, pairing links and moved-server
 links. The server only ever sees ciphertext.
 
-Sachiva uses it for one table only: `bridge_work_log`, the work-log message
-that Udyoga and Vidya read (see `docs/work-log-bridge.md`).
+Sachiva syncs every record with it, one account table per kind of record
+(`sachiva_task`, `sachiva_clinic_slot`, …, plus `sachiva_device` for device
+names and `sachiva_meta` for the oldest Sachiva that may sync; see
+`app/src-tauri/src/sync/bridge.rs`), and writes the shared table
+`bridge_work_log`, the work-log message that Udyoga and Vidya read (see
+`docs/work-log-bridge.md`).
 
 ## Tests
 
@@ -22,6 +26,15 @@ runs against a local Brahma server (Node 24+) and is ignored by default:
 
     BRAHMA_SERVER_TS=<path to brahma/server/src/home.ts> \
       cargo test -p brahma-sync --test live -- --ignored
+
+Sachiva's own live tests (two devices, pairing, and the first-sync timing
+with about 5,000 records) run the same way:
+
+    BRAHMA_SERVER_TS=<path to brahma/server/src/home.ts> \
+      cargo test -p sachiva --lib live -- --ignored --nocapture
+
+An application firewall may hold the loopback connections of freshly built
+test binaries; allow the workspace's `target/` folder for the test run.
 
 ## Changes from the original
 

@@ -341,7 +341,16 @@ computer, updates, undo history, backups and the recovery key.
 Each device has a name (at first the computer's name, or "Android phone") that your other devices show in
 **Settings → Sync → Devices**, with when each last changed anything. A focus timer runs on the device that started
 it; the others show it as running there, and stop it there. When two devices change the same record, the later
-change is kept and the other one is listed under **Replaced changes** to bring back if you need it.
+change is kept and the other one is listed under **Changes replaced on another device** to bring back if you need it.
+
+If another device runs a newer Sachiva, records it made in a newer format wait on this device, untouched, and the
+dashboard says "N items were made by a newer Sachiva. Update this device." with a button that checks for updates
+(or opens the download page when update checks are off). When the account needs a newer Sachiva everywhere, an
+older device keeps receiving but stops sending, and says "Your other devices use a newer Sachiva. Update this device
+to keep syncing." Nothing is lost: after the update everything catches up.
+
+If you use an application firewall, allow Sachiva to reach your sync server (on Tailscale, its `.ts.net` address
+or 100.64.0.0/10).
 
 The sign-in and keys are kept in your computer's password store (on Android, encrypted with the database key,
 which the phone's secure key store protects). **Sign out** removes them from this device; your account and your other
