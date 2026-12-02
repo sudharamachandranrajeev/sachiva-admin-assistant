@@ -33,7 +33,7 @@ warns you if something you type looks like a health number, phone number, birth 
 
 - 🎨 **Make it yours** – choose Blue glass, light, dark or system colours; mix raised depth, shadows, glow and accent colours.
 - 🗓️ **Import a calendar** – review events and dated tasks from an .ics file before adding them, with duplicate detection and confidentiality warnings.
-- 📓 **Log done** – write one line about something you finished, such as "Filled 14 of 16 cancelled slots". Sachiva reads it on your device, and you can correct what it read. See [Log done](#log-done).
+- 📓 **Log done** – write one line about something you finished, such as "Filled 14 of 16 cancelled slots". Sachiva reads it on your device, and you can correct what it read. See weekly, monthly and yearly totals, search your log, and add finished jobs with one tap. See [Log done](#log-done).
 - ⏱️ **Focus and time log** – start a timer on a job, stop it when finished, and review recorded sessions on the dashboard. The timer keeps running if the app closes.
 - 📝 **Create from a note** – paste a message, review its suggested title, deadline and priority, then add it. The original note stays with the job; extraction runs offline.
 - 🚦 **Priority and local suggestions** – change priority directly on a job; add levels and arrange them in the order you choose. By default Very high ranks above High and Extremely high above both. Sachiva can suggest a priority from similar jobs you reprioritised locally, for you to review.
@@ -213,6 +213,27 @@ You can also start a quick capture with `done:`. For example: `done: chased 3 PO
 The confidentiality check runs before each entry is saved. If it finds something that may identify a person, the entry is held. You choose: **Mask and log** swaps it for a placeholder such as `[name]`, **Log as typed** keeps it, or you edit it first.
 
 Entries can be archived and brought back. **Undo** takes back any change, including a fix and what Sachiva learned from it.
+
+**Totals.** The Work log page adds up what you logged for this week, this month or this year. Pick **Week**, **Month** or **Year**. Amounts are added up by type of work and unit, for example "40 cancellation slots" or "£1,500". An entry with no number counts as 1 time. Archived entries and work that did not happen ("Couldn't book…") are left out. Sachiva never shows streaks or missed days.
+
+**Weeks.** Entries are grouped by week, newest first. Each week shows its own totals.
+
+**Search and filters.**
+
+1. Type in **Search your log** to find words in your entries.
+2. Narrow the list by type of work, skill, KSF dimension or month.
+3. Press **Clear** to see everything again.
+
+Search runs inside the encrypted database. Nothing is sent anywhere.
+
+**Add to log?** Sachiva can suggest entries from work it already saw you finish in the last 14 days:
+
+- jobs marked done,
+- cancelled clinic slots you filled,
+- deliveries received and orders completed,
+- focus time of 5 minutes or more.
+
+Nothing is added unless you press **Add**. The confidentiality check runs first, as it does for typed entries. Press **Hide** to stop a suggestion for good. **Undo** brings it back. The Dashboard's **Log done** box shows how many suggestions are waiting.
 
 ### Targets, waiting lists and reports
 

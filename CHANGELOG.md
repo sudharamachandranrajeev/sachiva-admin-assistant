@@ -7,6 +7,12 @@
 - Add the **Work log** page: entries newest first, a fixable reading, edit text, archive and undo. Fixes are remembered for similar entries.
 - The confidentiality check runs before each entry is saved, with a choice to mask findings as placeholders such as `[name]`.
 - Work-log entries are kept in the encrypted database and its backups, and counted when you inspect a backup.
+- Work log totals for this week, month or year, by type of work and unit. Entries with no number count as times. Archived entries and work not done are left out. No streaks or missed days.
+- The Work log page groups entries by week, newest first, with each week's totals.
+- Search the log (full-text search inside the encrypted database) and filter by type of work, skill, KSF dimension and month.
+- **Add to log?** suggests entries from jobs marked done, filled clinic slots, deliveries and orders received, and focus time. Nothing is added without a tap. Hidden suggestions stay hidden. The Dashboard shows how many are waiting.
+- The reader treats "but" as a new clause, and a bare number shares the unit of a related clause ("Filled 4 and booked 6 cancellation slots").
+- Database migration 9 adds the search index and the list of hidden suggestions. Existing entries are indexed when you update.
 
 ## [0.5.0]
 
