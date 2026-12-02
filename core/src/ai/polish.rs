@@ -191,7 +191,9 @@ pub fn suggestion(
         let mut part: Vec<Sentence> = new.into_iter().take(MAX_SENTENCES).collect();
         part.extend(own);
         part.truncate(MAX_SENTENCES);
-        if part != *story.part(p) {
+        // Only a change in wording counts as a suggestion.
+        let same = part.iter().map(|s| s.text.as_str()).eq(story.part(p).iter().map(|s| s.text.as_str()));
+        if !same {
             *out.part_mut(p) = part;
             parts.push(p);
         }
@@ -289,6 +291,25 @@ mod tests {
         assert_eq!(out.story.validate(), Ok(()));
     }
 
+    #[test]
+    fn the_same_words_back_are_no_suggestion() {
+        let a = entry(1, "Filled 14 of 16 cancellation slots, so no RTT breaches");
+        let s = story(&[&a]);
+        let (p, refs) = prompt(&s, 2026).unwrap();
+        // Echo every sent line back unchanged, as a small model may.
+        let sentences: Vec<serde_json::Value> = p
+            .message
+            .lines()
+            .filter(|l| Part::ALL.iter().any(|p| l.starts_with(&format!("{} | ", p.id()))))
+            .filter_map(|l| {
+                let mut f = l.splitn(3, " | ");
+                Some(json!({"part": f.next()?, "entry": f.next()?, "text": f.next()?}))
+            })
+            .collect();
+        let out = suggestion(&s, std::slice::from_ref(&a), &refs, &json!({ "sentences": sentences }), 2026).unwrap();
+        assert!(out.parts.is_empty() && out.dropped.is_empty(), "{out:?}");
+    }
+
     fn texts_of(s: &Story, p: Part) -> Vec<&str> {
         s.part(p).iter().map(|x| x.text.as_str()).collect()
     }
@@ -325,5 +346,26 @@ mod tests {
         ] {
             assert_eq!(suggestion(&s, std::slice::from_ref(&a), &refs, &bad, 2026).unwrap_err(), NOT_IN_FORM, "{bad}");
         }
+    }
+
+    /// One real call to a local Ollama, by hand only:
+    /// `SACHIVA_OLLAMA_MODEL=llama3.2:3b cargo test -p sachiva-core real_ollama -- --ignored --nocapture`
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    #[ignore = "needs a local Ollama; never run automatically"]
+    fn real_ollama_polish() {
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
+        use std::time::Duration;
+        let model = std::env::var("SACHIVA_OLLAMA_MODEL").expect("set SACHIVA_OLLAMA_MODEL");
+        let a = entry(1, "Filled 14 of 16 cancellation slots for Mrs Smith, so no RTT breaches");
+        let s = story(&[&a]);
+        let (p, refs) = prompt(&s, 2026).unwrap();
+        let addr = crate::ai::local_address(crate::ai::DEFAULT_OLLAMA_HOST).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let reply = crate::ai::ollama::ask(addr, &model, &p, Duration::from_secs(120), &stop);
+        println!("sent:\n{}\nreply: {reply:?}", p.message);
+        let out = suggestion(&s, std::slice::from_ref(&a), &refs, &reply.unwrap(), 2026);
+        println!("suggestion: {out:#?}");
     }
 }
