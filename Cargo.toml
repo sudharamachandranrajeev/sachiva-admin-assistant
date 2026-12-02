@@ -1,3 +1,3 @@
 [workspace]
 resolver = "3"
-members = ["core", "export", "app/src-tauri", "plugins/device"]
+members = ["core", "export", "sync", "app/src-tauri", "plugins/device"]

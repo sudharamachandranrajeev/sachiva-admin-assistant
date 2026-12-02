@@ -1,0 +1,31 @@
+# brahma-sync (vendored)
+
+NOTICE: vendored on 2026-12-02 from Samriddhi's `brahma-sync` crate (same
+author, MIT, see `LICENSE`). The source folder is not a git repository, so
+this is a plain copy. Changes from the original are listed below.
+
+A Rust client for Brahma sync: the same end-to-end encrypted protocol as
+brahma_core (Dart). Keys come from Argon2id and HKDF; each change is sealed
+with XChaCha20-Poly1305. It keeps hybrid logical clocks, an outbox with
+numbered batches, a cursor per device, pairing links and moved-server
+links. The server only ever sees ciphertext.
+
+Sachiva uses it for one table only: `bridge_work_log`, the work-log message
+that Udyoga and Vidya read (see `docs/work-log-bridge.md`).
+
+## Tests
+
+    cargo test -p brahma-sync
+
+`tests/vectors.rs` checks the cross-language vectors (offline). `tests/live.rs`
+runs against a local Brahma server (Node 24+) and is ignored by default:
+
+    BRAHMA_SERVER_TS=<path to brahma/server/src/home.ts> \
+      cargo test -p brahma-sync --test live -- --ignored
+
+## Changes from the original
+
+- `rustfmt.toml` added (the original's workspace default style), so the
+  Sachiva workspace's wider formatting does not rewrite this crate.
+- `LICENSE` copied from the original workspace root.
+- `README.md` (this file) added.
