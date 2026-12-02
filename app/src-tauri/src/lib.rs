@@ -7,6 +7,7 @@ mod calendar;
 mod clinic;
 mod data;
 mod focus;
+mod review;
 mod targets;
 mod update;
 mod work;
@@ -694,6 +695,18 @@ pub fn run() {
             worklog::get_friday_prompt,
             worklog::set_friday_prompt,
             worklog::friday_opens_log,
+            review::work_log_topics,
+            review::work_log_talk,
+            review::work_log_stories,
+            review::draft_work_log_story,
+            review::save_work_log_story,
+            review::answer_work_log_story,
+            review::delete_work_log_story,
+            review::work_log_months,
+            review::get_work_log_bands,
+            review::set_work_log_bands,
+            review::work_log_pack,
+            review::export_appraisal_pack,
             done_tasks,
             new_task,
             save_task,
