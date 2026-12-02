@@ -24,6 +24,9 @@
 - **Appraisal** tab: a month-by-month roll-up (totals, milestones, skills, KSF and the top 3 entries) and an appraisal evidence pack for a date window (last 12 months by default), grouped by KSF dimension and by skill. Export as PDF (tagged), Word or Markdown; the whole pack is checked and masked first, and you are told how many items were masked.
 - Optional band settings for the pack: your band, the band you are aiming for, and notes per KSF dimension on what the next band expects. Empty by default; no official band data is bundled.
 - Database migration 11 adds STAR stories. They are in backups and counted when you inspect one.
+- The reader no longer takes phone, NHS and H&C numbers, postcodes, references and IDs, times ("14:30") or years as amounts.
+- Milestones reached on the same day are listed by size (10 before 50 before 100).
+- Optional **AI help** on the desktop, off by default and not in the Android app. **Polish this story** suggests plainer wording beside the original, part by part; every sentence must point at one of your entries, and sentences that add numbers or turn "we" into "I" are left out. **Ask me about this** gives up to 3 follow-up questions on an entry or story; only your answers are saved. Uses your own Claude Code (`claude -p`) or a local Ollama model at 127.0.0.1. A preview shows exactly what will be sent, already masked by the confidentiality check, and nothing goes until you press Send. Stop ends a request; it gives up after 90 seconds. Settings lists what was sent, and the list can be cleared. Sachiva stores no API keys.
 
 ## [0.5.0]
 

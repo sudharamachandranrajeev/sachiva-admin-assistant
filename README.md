@@ -274,6 +274,26 @@ The confidentiality check runs each time you save, with the same **Mask** and **
 
 You can add **My band**, **Band I'm aiming for**, and a note per KSF dimension on what the next band expects. These are your own words. Sachiva comes with no band data. Left empty, they are left out of the pack. Save the pack as **PDF**, **Word (.docx)** or **Markdown**. The confidentiality check runs over the whole pack first and masks what it finds. Sachiva then tells you how many items it masked.
 
+**AI help (optional, desktop only).** Sachiva works fully without AI. On a computer you can turn on AI help to reword a story or get follow-up questions. It is off until you turn it on, and it is not in the Android app.
+
+1. Open **Settings**, then **AI help**, and tick **Use AI help**.
+2. Pick **My Claude Code (claude -p)** to use the Claude Code already installed and signed in on this computer. Or pick **Local Ollama** to use a model running on this computer, and choose the model.
+3. Sachiva says plainly whether it found Claude Code or Ollama. Press **Check again** after installing one.
+
+Then two buttons appear in the Work log:
+
+- **Polish this story** (on a STAR story): plainer wording with the same facts. It shows beside your words, part by part. Each new sentence must point at one of your entries. Sentences that add a number or turn "we" into "I" are left out. Press **Use this wording** for a part, or **Keep mine**. The story goes back to "not yet confirmed", the confidentiality check runs as for any edit, and **Undo** puts your words back.
+- **Ask me about this** (on an entry or a story): up to 3 follow-up questions, such as "What changed because of this?". You answer in your own words, and only your answer is saved, through the normal save and check.
+
+**What is sent.** Before anything goes, a preview shows the exact text, the AI it goes to and the model. The confidentiality check runs first, so names, phone and NHS numbers and similar details are already replaced with placeholders such as `[name]`. Nothing is sent until you press **Send**. Press **Stop** to end a request that is taking too long; it gives up by itself after 90 seconds. Only the entry or story you picked is sent: never your jobs, other entries or settings.
+
+- With Claude Code, the text goes to Anthropic under your own Claude account and sign-in. Sachiva runs it with no tools, and stores no API keys.
+- With Ollama, the text stays on this computer. Sachiva only talks to Ollama at `127.0.0.1`.
+
+**What was sent.** Settings → AI help → **What was sent** lists each request with its text. Press **Clear this list** to empty it.
+
+**Turn it off.** Untick **Use AI help** in Settings. All AI buttons disappear at once.
+
 ### Targets, waiting lists and reports
 
 **Keep a count**
@@ -315,7 +335,8 @@ description.
 
 ## 🔒 Your data
 
-- Everything stays on your device. Sachiva sends nothing anywhere and needs no account.
+- Everything stays on your device. Sachiva sends nothing anywhere and needs no account. The one exception is
+  optional AI help: off unless you turn it on, and then only the text you see in a preview, after you press **Send**.
 - The database is encrypted (SQLCipher). Its key is kept in your computer's password store, or in the
   phone's secure key store on Android.
 - A backup is made once a day; the last 14 are kept, encrypted with the same key.
